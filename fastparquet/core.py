@@ -418,15 +418,15 @@ def read_data_page_v2(infile, schema_helper, se, data_header2, cmd,
         codec = cmd.codec if data_header2.is_compressed else "UNCOMPRESSED"
         raw_bytes = decompress_data(np.frombuffer(infile.read(size), "uint8"),
                                     uncompressed_page_size, codec)
+        longval = cmd.type == parquet_thrift.Type.INT64
         if converts_inplace(se):
             encoding.delta_binary_unpack(
                 encoding.NumpyIO(raw_bytes),
                 encoding.NumpyIO(assign[num:num+data_header2.num_values].view('uint8')),
-                longval=cmd.type == parquet_thrift.Type.INT64
+                longval=longval
             )
             convert(assign[num:num+data_header2.num_values], se)
         else:
-            longval = cmd.type == parquet_thrift.Type.INT64
             out = np.empty(data_header2.num_values, dtype='int64' if longval else 'int32')
             encoding.delta_binary_unpack(
                 encoding.NumpyIO(raw_bytes), encoding.NumpyIO(out.view('uint8')),
