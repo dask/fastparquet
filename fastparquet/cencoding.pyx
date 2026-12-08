@@ -214,26 +214,36 @@ cpdef void read_rle_bit_packed_hybrid(NumpyIO io_obj, int32_t width, uint32_t le
 
 cdef void delta_read_bitpacked(NumpyIO file_obj, uint8_t bitwidth,
                                NumpyIO o, uint64_t count, uint8_t longval=0) noexcept:
+    # each value is read straight from its bit offset, so widths up to 64 work
     cdef:
-        uint64_t data = 0
-        int8_t left = 0
-        int8_t right = 0
+        const uint8_t * inptr = <const uint8_t *>file_obj.get_pointer()
+        uint64_t nbytes = (count * bitwidth + 7) // 8
+        uint64_t avail = file_obj.nbytes - file_obj.loc
         uint64_t mask = 0XFFFFFFFFFFFFFFFF >> (64 - bitwidth)
+        uint64_t bitpos = 0, byte_i, value
+        uint8_t nbits
+    if nbytes > avail:
+        nbytes = avail
     while count > 0:
-        if (left - right) < bitwidth:
-            data = data | (<uint64_t>file_obj.read_byte() << left)
-            left += 8
-        elif right > 8:
-            data >>= 8
-            left -= 8
-            right -= 8
+        byte_i = bitpos >> 3
+        value = 0
+        nbits = 0
+        if byte_i < nbytes:
+            value = inptr[byte_i] >> (bitpos & 7)
+            nbits = 8 - (bitpos & 7)
+            byte_i += 1
+        while nbits < bitwidth and byte_i < nbytes:
+            value |= <uint64_t>inptr[byte_i] << nbits
+            nbits += 8
+            byte_i += 1
+        value &= mask
+        if longval:
+            o.write_long(value)
         else:
-            if longval:
-                o.write_long((data >> right) & mask)
-            else:
-                o.write_int((data >> right) & mask)
-            right += bitwidth
-            count -= 1
+            o.write_int(value)
+        bitpos += bitwidth
+        count -= 1
+    file_obj.loc += nbytes
 
 
 cpdef int delta_binary_unpack(NumpyIO file_obj, NumpyIO o, uint8_t longval=0):

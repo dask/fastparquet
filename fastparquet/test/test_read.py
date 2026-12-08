@@ -302,6 +302,24 @@ def test_v2():
     assert out.to_dict() == expected
 
 
+@pytest.mark.parametrize("page_version", ["1.0", "2.0"])
+@pytest.mark.parametrize("typ", ["int32", "int64", "timestamp[us]"])
+def test_delta_binary_packed(tempdir, typ, page_version):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    vals = [1, 2, 3, -5, 1000, 7]
+    if typ != "int32":
+        # values outside the int32 range, so dropped high bits would show
+        vals += [2**31, 2**40 + 3, -2**31 - 1, -2**40, 2**62]
+    vals = pa.array(vals * 50, "int64").cast(typ)
+    fn = os.path.join(tempdir, "delta_v2.parquet")
+    pq.write_table(pa.table({"v": vals}), fn, use_dictionary=False,
+                   data_page_version=page_version, column_encoding={"v": "DELTA_BINARY_PACKED"})
+    out = fastparquet.ParquetFile(fn).to_pandas()["v"]
+    expected = pq.read_table(fn).to_pandas()["v"]
+    assert out.tolist() == expected.tolist()
+
+
 def test_single_partition(tempdir):
     tmp = str(tempdir)
     df = pd.DataFrame({'a': [0]})
