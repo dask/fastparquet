@@ -3,6 +3,7 @@ import ast
 from collections import OrderedDict, defaultdict
 import re
 import struct
+from urllib.parse import unquote
 
 import numpy as np
 import fsspec
@@ -14,7 +15,8 @@ from fastparquet.cencoding import ThriftObject, from_buffer
 from fastparquet.json import json_decoder
 from fastparquet.util import (default_open, default_remove, ParquetException, val_to_num,
                    ops, ensure_bytes, ensure_str, check_column_names, metadata_from_many,
-                   ex_from_sep, _strip_path_tail, get_fs, PANDAS_VERSION, join_path)
+                   ex_from_sep, _strip_path_tail, get_fs, PANDAS_VERSION, join_path,
+                   hive_split)
 from fastparquet.encoding import _HAVE_ARROW, _USE_ARROW_STRINGS
 
 if _HAVE_ARROW:
@@ -1187,7 +1189,7 @@ def _path_to_cats(paths, parts, file_scheme="hive", partition_meta=None):
     for path, path_parts in zip(paths, parts):
 
         if file_scheme == "hive":
-            hivehits = [p.split("=") for p in path.split("/") if "=" in p]  # s.findall(path)
+            hivehits = [hive_split(p) for p in path.split("/") if "=" in p]
             if not hivehits:
                 raise ValueError("Not a hive scheme")
         if file_scheme == "drill":
@@ -1487,7 +1489,7 @@ def filter_out_cats(rg, filters, partition_meta={}):
         return False
     s = ex_from_sep('/')
     partitions = s.findall(rg.columns[0].file_path)
-    pairs = [(p[0], p[1]) for p in partitions]
+    pairs = [(p[0], unquote(p[1])) for p in partitions]
     for cat, v in pairs:
 
         app_filters = [f[1:] for f in filters if f[0] == cat]
@@ -1644,7 +1646,8 @@ def partitions(row_group, only_values=False) -> str:
     f_path = (row_group if isinstance(row_group, str)
               else row_group.columns[0].file_path)
     if '/' in f_path:
-        return ('/'.join(re.split('/|=', f_path)[1::2]) if only_values
+        return ('/'.join(unquote(v) for v in re.split('/|=', f_path)[1::2])
+                if only_values
                 else f_path.rsplit('/',1)[0])
 
 

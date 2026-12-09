@@ -10,7 +10,7 @@ from fastparquet.schema import _is_list_like, _is_map_like
 from fastparquet.speedups import unpack_byte_array
 from fastparquet import parquet_thrift
 from fastparquet.cencoding import ThriftObject
-from fastparquet.util import val_to_num
+from fastparquet.util import hive_split, val_to_num
 
 if _HAVE_ARROW:
     import pyarrow as _pa
@@ -729,7 +729,8 @@ def read_row_group(file, rg, columns, categories, schema_helper, cats,
             # do no need to have partition columns in output
             continue
         if scheme == 'hive':
-            partitions = [s.split("=") for s in rg.columns[0].file_path.split("/")]
+            partitions = [hive_split(s) for s in rg.columns[0].file_path.split("/")
+                          if "=" in s]
         else:
             partitions = [('dir%i' % i, v) for (i, v) in enumerate(
                 rg.columns[0].file_path.split('/')[:-1])]

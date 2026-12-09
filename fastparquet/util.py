@@ -8,6 +8,7 @@ import os
 import operator
 import re
 import numbers
+from urllib.parse import unquote
 import zoneinfo
 
 import numpy as np
@@ -40,6 +41,21 @@ def path_string(o):
     if isinstance(o, pd.Timestamp):
         return o.isoformat()
     return str(o)
+
+
+# Same %XX escaping of / \ = % in partition values as pyarrow and Spark
+_HIVE_ESCAPES = {c: "%%%02X" % ord(c) for c in "%/\\="}
+
+
+def hive_escape(value):
+    """Escape a partition value for use in a hive directory name"""
+    return "".join(_HIVE_ESCAPES.get(c, c) for c in value)
+
+
+def hive_split(segment):
+    """Split a hive "key=value" directory name, unescaping the value"""
+    key, value = segment.split("=", 1)
+    return key, unquote(value)
 
 
 default_open = open
