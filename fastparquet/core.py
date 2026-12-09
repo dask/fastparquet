@@ -267,7 +267,7 @@ def read_data_page_v2(infile, schema_helper, se, data_header2, cmd,
                                             encoding.NumpyIO(defi), itemsize=1)
         nulls = defi != max_def
         if nullable:
-            np.not_equal(defi, max_def, out=assign._mask)
+            np.not_equal(defi, max_def, out=assign._mask[num:num+data_header2.num_values])
     infile.seek(data)
 
     # input and output element sizes match

@@ -343,6 +343,19 @@ def test_rle_boolean_parquet_testing():
     assert out.isna().tolist() == [v is None for v in expected]
     assert out.dropna().astype(bool).tolist() == [v for v in expected if v is not None]
 
+    
+def test_v2_multipage_nullable(tempdir):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    vals = [None if i % 3 == 0 else i for i in range(1000)]
+    fn = os.path.join(tempdir, "v2_nulls.parquet")
+    # small batches -> several v2 data pages, each with nulls
+    pq.write_table(pa.table({"v": pa.array(vals, "int64")}), fn,
+                   data_page_version="2.0", data_page_size=256, write_batch_size=64)
+    out = fastparquet.ParquetFile(fn).to_pandas()["v"]
+    assert out.isna().tolist() == [v is None for v in vals]
+    assert out.dropna().tolist() == [v for v in vals if v is not None]
+
 
 def test_single_partition(tempdir):
     tmp = str(tempdir)
