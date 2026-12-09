@@ -333,6 +333,18 @@ def test_v2_multipage_nullable(tempdir):
     assert out.dropna().tolist() == [v for v in vals if v is not None]
 
 
+def test_empty_dictionary_page(tempdir):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(tempdir, "all_null.parquet")
+    # an all-null column gets an empty dictionary page, 0 bytes when uncompressed
+    pq.write_table(pa.table({"a": pa.array([None] * 10, "int32"), "b": list(range(10))}), fn,
+                   compression="none")
+    out = fastparquet.ParquetFile(fn).to_pandas()
+    assert out["a"].isna().all()
+    assert out["b"].tolist() == list(range(10))
+
+
 def test_single_partition(tempdir):
     tmp = str(tempdir)
     df = pd.DataFrame({'a': [0]})
