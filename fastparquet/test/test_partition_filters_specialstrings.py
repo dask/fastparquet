@@ -104,3 +104,58 @@ def test_frame_write_read_verify(tempdir, input_symbols, input_days,
 
     # Clean Up
     shutil.rmtree(fdir, ignore_errors=True)
+
+
+SEPARATOR_VALUES = ['America/New_York', 'Europe/London', 'x=y', '50%',
+                    'a\\b', 'plain']
+
+
+def test_partition_values_with_separators_roundtrip(tempdir):
+    # "/", "\", "=" and "%" in a partition value must not create extra
+    # directory levels or get cut off when the dataset is read back
+    df = pd.DataFrame({'key': SEPARATOR_VALUES,
+                       'val': range(len(SEPARATOR_VALUES))})
+    write(tempdir, df, file_scheme='hive', partition_on=['key'])
+
+    subdirs = sorted(d for d in os.listdir(tempdir)
+                     if os.path.isdir(os.path.join(tempdir, d)))
+    assert len(subdirs) == len(SEPARATOR_VALUES)
+    for d in subdirs:
+        assert os.listdir(os.path.join(tempdir, d)) == ['part.0.parquet']
+
+    pf = ParquetFile(tempdir)
+    assert pf.file_scheme == 'hive'
+    assert sorted(pf.cats['key']) == sorted(SEPARATOR_VALUES)
+    out = pf.to_pandas().sort_values('val')
+    assert out['key'].astype(str).tolist() == SEPARATOR_VALUES
+
+    out = pf.to_pandas(filters=[('key', '==', 'America/New_York')])
+    assert out['key'].astype(str).tolist() == ['America/New_York']
+    assert out['val'].tolist() == [0]
+
+
+def test_partition_values_with_separators_overwrite(tempdir):
+    df = pd.DataFrame({'key': ['America/New_York', 'Europe/London'],
+                       'val': [1, 2]})
+    write(tempdir, df, file_scheme='hive', partition_on=['key'])
+    df2 = pd.DataFrame({'key': ['America/New_York'], 'val': [10]})
+    write(tempdir, df2, file_scheme='hive', partition_on=['key'],
+          append='overwrite')
+
+    out = ParquetFile(tempdir).to_pandas().sort_values('val')
+    assert out['key'].astype(str).tolist() == ['Europe/London',
+                                               'America/New_York']
+    assert out['val'].tolist() == [2, 10]
+
+
+def test_read_escaped_partition_values_from_pyarrow(tempdir):
+    pa = pytest.importorskip('pyarrow')
+    pq = pytest.importorskip('pyarrow.parquet')
+    df = pd.DataFrame({'key': ['America/New_York', 'a b', 'x=y'],
+                       'val': [1, 2, 3]})
+    pq.write_to_dataset(pa.Table.from_pandas(df, preserve_index=False),
+                        root_path=tempdir, partition_cols=['key'])
+
+    out = ParquetFile(tempdir).to_pandas().sort_values('val')
+    assert out['key'].astype(str).tolist() == ['America/New_York', 'a b',
+                                               'x=y']

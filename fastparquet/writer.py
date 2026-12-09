@@ -18,7 +18,7 @@ from fastparquet.converted_types import tobson
 from fastparquet.json import json_encoder
 from fastparquet.util import (default_open, default_mkdirs, check_column_names,
                    created_by, get_column_metadata,
-                   norm_col_name, path_string, reset_row_idx, get_fs,
+                   norm_col_name, path_string, hive_escape, reset_row_idx, get_fs,
                    update_custom_metadata)
 from fastparquet.speedups import array_encode_utf8, pack_byte_array
 from fastparquet.cencoding import NumpyIO, ThriftObject, from_buffer
@@ -1401,7 +1401,7 @@ def partition_on_columns(data, columns, root_path, partname, fmd,
             key = (key,)
         if with_field:
             path = join_path(*(
-                "%s=%s" % (name, path_string(val))
+                "%s=%s" % (name, hive_escape(path_string(val)))
                 for name, val in zip(columns, key)
             ))
         else:
