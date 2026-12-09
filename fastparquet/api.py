@@ -230,6 +230,11 @@ class ParquetFile(object):
             fmd = from_buffer(data, "FileMetaData")
         except Exception:
             raise ParquetException('Metadata parse failed: %s' % self.fn)
+        # the thrift reader does not enforce required fields, so a damaged
+        # footer can parse into an object with version, schema, num_rows or
+        # row_groups missing
+        if any(fmd.get(i) is None for i in (1, 2, 3, 4)):
+            raise ParquetException('Metadata parse failed: %s' % self.fn)
         # for rg in fmd.row_groups:
         for rg in fmd[4]:
             # chunks = rg.columns

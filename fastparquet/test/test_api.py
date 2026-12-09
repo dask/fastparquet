@@ -1602,6 +1602,17 @@ def test_auto_string(tempdir, pandas_string):
     df.to_parquet(fn, engine="fastparquet")
 
 
+@pytest.mark.parametrize("footer", [b"\x00", b"\x15\x02\x00"])
+def test_footer_missing_required_metadata(tempdir, footer):
+    # an empty FileMetaData, and one with only version set, both parse
+    import struct
+    from fastparquet.util import ParquetException
+
+    fn = os.path.join(tempdir, "bad.parquet")
+    with open(fn, "wb") as f:
+        f.write(b"PAR1" + footer + struct.pack("<I", len(footer)) + b"PAR1")
+    with pytest.raises(ParquetException, match="Metadata parse failed"):
+        ParquetFile(fn)
 
 
 def test_string_dictionary_fallback_to_plain(tempdir):
