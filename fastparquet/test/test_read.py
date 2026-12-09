@@ -40,8 +40,8 @@ def test_read_footer_fail(tempdir, size):
             f2.write(b'0' * 25)  # padding
             f2.write(block[:-size])
             f2.write(f1.read())
-    with pytest.raises(TypeError):
-        p = fastparquet.ParquetFile(fout)
+    with pytest.raises(fastparquet.ParquetException, match="Metadata parse failed"):
+        fastparquet.ParquetFile(fout)
 
 
 def test_read_footer():
