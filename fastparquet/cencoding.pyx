@@ -360,7 +360,7 @@ cdef class NumpyIO:
 
     cpdef const uint8_t[:] read(self, int32_t x=-1):
         cdef const uint8_t[:] out
-        if x < 1:
+        if x < 0:
             x = self.nbytes - self.loc
         out = self.data[self.loc:self.loc + x]
         self.loc += x
