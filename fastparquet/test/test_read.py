@@ -320,6 +320,30 @@ def test_delta_binary_packed(tempdir, typ, page_version):
     assert out.tolist() == expected.tolist()
 
 
+@pytest.mark.parametrize("page_version", ["1.0", "2.0"])
+@pytest.mark.parametrize("with_nulls", [False, True])
+def test_rle_boolean(tempdir, page_version, with_nulls):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    vals = [None if with_nulls and i % 5 == 0 else i % 3 == 0 for i in range(100)]
+    fn = os.path.join(tempdir, "rle_bool.parquet")
+    pq.write_table(pa.table({"v": pa.array(vals, "bool")}), fn, use_dictionary=False,
+                   data_page_version=page_version, column_encoding={"v": "RLE"})
+    out = fastparquet.ParquetFile(fn).to_pandas()["v"]
+    assert out.isna().tolist() == [v is None for v in vals]
+    assert out.dropna().astype(bool).tolist() == [v for v in vals if v is not None]
+
+
+def test_rle_boolean_parquet_testing():
+    # from apache/parquet-testing: v2 page that also carries repetition levels
+    # for a non-repeated column
+    fn = os.path.join(TEST_DATA, "rle_boolean_encoding.parquet")
+    expected = [True, False, None, True, True, False, False, True, True, True, False, False, True, True, False, None, True, True, False, False, True, True, False, None, True, True, False, False, True, True, True, False, False, False, False, True, True, False, None, True, True, False, False, True, True, True, False, False, None, True, True, False, False, True, True, True, False, True, True, False, None, True, True, False, False, True, True, True]
+    out = fastparquet.ParquetFile(fn).to_pandas()["datatype_boolean"]
+    assert out.isna().tolist() == [v is None for v in expected]
+    assert out.dropna().astype(bool).tolist() == [v for v in expected if v is not None]
+
+    
 def test_v2_multipage_nullable(tempdir):
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
@@ -331,6 +355,18 @@ def test_v2_multipage_nullable(tempdir):
     out = fastparquet.ParquetFile(fn).to_pandas()["v"]
     assert out.isna().tolist() == [v is None for v in vals]
     assert out.dropna().tolist() == [v for v in vals if v is not None]
+
+
+def test_empty_dictionary_page(tempdir):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(tempdir, "all_null.parquet")
+    # an all-null column gets an empty dictionary page, 0 bytes when uncompressed
+    pq.write_table(pa.table({"a": pa.array([None] * 10, "int32"), "b": list(range(10))}), fn,
+                   compression="none")
+    out = fastparquet.ParquetFile(fn).to_pandas()
+    assert out["a"].isna().all()
+    assert out["b"].tolist() == list(range(10))
 
 
 def test_single_partition(tempdir):
