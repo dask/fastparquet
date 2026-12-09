@@ -129,7 +129,14 @@ def test_partition_values_with_separators_roundtrip(tempdir):
     out = pf.to_pandas().sort_values('val')
     assert out['key'].astype(str).tolist() == SEPARATOR_VALUES
 
-    out = pf.to_pandas(filters=[('key', '==', 'America/New_York')])
+
+def test_partition_values_with_separators_filter(tempdir):
+    df = pd.DataFrame({'key': SEPARATOR_VALUES,
+                       'val': range(len(SEPARATOR_VALUES))})
+    write(tempdir, df, file_scheme='hive', partition_on=['key'])
+
+    out = ParquetFile(tempdir).to_pandas(
+        filters=[('key', '==', 'America/New_York')])
     assert out['key'].astype(str).tolist() == ['America/New_York']
     assert out['val'].tolist() == [0]
 

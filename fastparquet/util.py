@@ -43,11 +43,7 @@ def path_string(o):
     return str(o)
 
 
-# Characters that cannot appear as-is in the value part of a hive
-# "key=value" directory name: "/" and "\" would create extra directory
-# levels, "=" would make the key/value split ambiguous, and "%" itself must
-# be escaped so that the escaping can be undone. The %XX form is the same
-# one used by pyarrow and Spark.
+# Same %XX escaping of / \ = % in partition values as pyarrow and Spark
 _HIVE_ESCAPES = {c: "%%%02X" % ord(c) for c in "%/\\="}
 
 
