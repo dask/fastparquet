@@ -141,6 +141,9 @@ def read_data_page(f, helper, header, metadata, skip_nulls=False,
         # bit_width is stored as single byte.
         if metadata.type == parquet_thrift.Type.BOOLEAN:
             bit_width = 1
+            if daph.encoding == parquet_thrift.Encoding.RLE:
+                # RLE boolean values are prefixed with their 4-byte length
+                io_obj.seek(4, 1)
         elif daph.encoding == parquet_thrift.Encoding.RLE:
             bit_width = se.type_length
         else:
@@ -248,6 +251,9 @@ def read_data_page_v2(infile, schema_helper, se, data_header2, cmd,
         repi = np.empty(data_header2.num_values, dtype="uint8")
         encoding.read_rle_bit_packed_hybrid(io_obj, bit_width, data_header2.num_values,
                                             encoding.NumpyIO(repi), itemsize=1)
+    elif data_header2.repetition_levels_byte_length:
+        # some writers emit repetition levels for non-repeated columns; skip them
+        infile.seek(data_header2.repetition_levels_byte_length, 1)
 
     max_def = schema_helper.max_definition_level(cmd.path_in_schema)
 
@@ -261,7 +267,7 @@ def read_data_page_v2(infile, schema_helper, se, data_header2, cmd,
                                             encoding.NumpyIO(defi), itemsize=1)
         nulls = defi != max_def
         if nullable:
-            np.not_equal(defi, max_def, out=assign._mask)
+            np.not_equal(defi, max_def, out=assign._mask[num:num+data_header2.num_values])
     infile.seek(data)
 
     # input and output element sizes match
@@ -378,9 +384,12 @@ def read_data_page_v2(infile, schema_helper, se, data_header2, cmd,
                     encoding.NumpyIO(temp.view('uint8')),
                     itemsize=bit_width
                 )
+                # only the non-null values are encoded; spread them over the page's rows
+                vals = np.empty(data_header2.num_values, assign.dtype)
+                vals[~nulls] = temp[:n_values]
                 if not nullable:
                     assign[num:num+data_header2.num_values][nulls[row_filter]] = None
-                assign[num:num+data_header2.num_values][~nulls[row_filter]] = temp[row_filter]
+                assign[num:num+data_header2.num_values][~nulls[row_filter]] = vals[row_filter][~nulls[row_filter]]
 
     elif data_header2.encoding in [
         parquet_thrift.Encoding.PLAIN_DICTIONARY,
@@ -418,16 +427,19 @@ def read_data_page_v2(infile, schema_helper, se, data_header2, cmd,
         codec = cmd.codec if data_header2.is_compressed else "UNCOMPRESSED"
         raw_bytes = decompress_data(np.frombuffer(infile.read(size), "uint8"),
                                     uncompressed_page_size, codec)
+        longval = cmd.type == parquet_thrift.Type.INT64
         if converts_inplace(se):
             encoding.delta_binary_unpack(
                 encoding.NumpyIO(raw_bytes),
-                encoding.NumpyIO(assign[num:num+data_header2.num_values].view('uint8'))
+                encoding.NumpyIO(assign[num:num+data_header2.num_values].view('uint8')),
+                longval=longval
             )
             convert(assign[num:num+data_header2.num_values], se)
         else:
-            out = np.empty(data_header2.num_values, dtype='int32')
+            out = np.empty(data_header2.num_values, dtype='int64' if longval else 'int32')
             encoding.delta_binary_unpack(
-                encoding.NumpyIO(raw_bytes), encoding.NumpyIO(out.view('uint8'))
+                encoding.NumpyIO(raw_bytes), encoding.NumpyIO(out.view('uint8')),
+                longval=longval
             )
             assign[num:num+data_header2.num_values][row_filter] = convert(out, se)[row_filter]
     else:
