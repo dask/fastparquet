@@ -1055,21 +1055,35 @@ selection does not match number of rows in DataFrame.')
                             dt = dt_series.dt.tz_localize(z).dtype
                     dtype[col] = dt
                 elif dt in converted_types.nullable:
+                    pandas_int_or_bool = False
                     if self.pandas_metadata:
                         tt = md.get(col, {}).get("numpy_type")
                         if tt and ("int" in tt or "bool" in tt):
-                            continue
-                    # uint/int/bool columns that may have nulls become nullable
-                    # skip is pandas_metadata gives original types
+                            pandas_int_or_bool = True
+                    # uint/int/bool columns that may have nulls become nullable;
+                    # if pandas_metadata gives an original int/bool type, only
+                    # promote when row-group statistics explicitly report nulls
                     num_nulls = 0
                     for rg in self.row_groups:
                         if rg[3] == 0:
                             continue
-                        st = rg[1][i][3].get(12)
-                        if st is None:
+                        cols = rg[1]
+                        if i < len(cols) and ".".join(cols[i][3][3]) == col:
+                            chunk = cols[i]
+                        else:
+                            chunk = next(
+                                (c for c in cols if ".".join(c[3][3]) == col),
+                                None,
+                            )
+                        if chunk is None:
                             num_nulls = True
                             break
-                        if st.get(3):
+                        st = chunk[3].get(12)
+                        if st is None:
+                            if not pandas_int_or_bool:
+                                num_nulls = True
+                                break
+                        elif st.get(3):
                             num_nulls = True
                             break
                     if num_nulls:
