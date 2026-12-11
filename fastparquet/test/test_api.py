@@ -503,6 +503,33 @@ def test_mixed_partition_types(tempdir, partitions):
     assert (out.sort_values("x").set_index("x").partitions == df.sort_values("x").set_index("x").partitions).all()
 
 
+def test_hive_partition_rd_codes_and_mixed_strings_without_metadata(tempdir):
+    # Regression test for https://github.com/dask/fastparquet/issues/958
+    for code, vals in [('RD1', [1, 2]), ('RD8', [3, 4]), ('R0A', [5, 6])]:
+        part_dir = os.path.join(tempdir, f'hospital={code}')
+        os.makedirs(part_dir, exist_ok=True)
+        write(os.path.join(part_dir, 'part-00000.parquet'), pd.DataFrame({'id': vals}))
+
+    pf = ParquetFile(tempdir)
+    out = pf.to_pandas()
+    assert set(out['hospital'].tolist()) == {'RD1', 'RD8', 'R0A'}
+    filtered = pf.to_pandas(filters=[('hospital', '==', 'RD1')])
+    assert filtered['id'].tolist() == [1, 2]
+    assert filtered['hospital'].tolist() == ['RD1', 'RD1']
+
+    # Mixed numeric-like and non-numeric string partitions without _metadata
+    mixed_dir = os.path.join(tempdir, 'mixed')
+    for code, vals in [('123', [1]), ('R0A', [2]), ('456', [3])]:
+        part_dir = os.path.join(mixed_dir, f'code={code}')
+        os.makedirs(part_dir, exist_ok=True)
+        write(os.path.join(part_dir, 'part-00000.parquet'), pd.DataFrame({'id': vals}))
+
+    pf_mixed = ParquetFile(mixed_dir)
+    out_mixed = pf_mixed.to_pandas()
+    assert set(out_mixed['code'].tolist()) == {'123', 'R0A', '456'}
+    assert all(isinstance(v, str) for v in pf_mixed.cats['code'])
+
+
 def test_filter_without_paths(tempdir):
     fn = os.path.join(tempdir, 'test.parq')
     df = pd.DataFrame({

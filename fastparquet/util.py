@@ -95,10 +95,13 @@ def _val_to_num(x):
         return float(x)
     except:
         pass
-    try:
-        return pd.Timestamp(x)
-    except:
-        pass
+    if not isinstance(x, str) or any(sep in x for sep in ("-", "/", ":", " ")):
+        try:
+            ts = pd.Timestamp(x)
+            if not isinstance(x, str) or ts.year != 1 or "0001" in x:
+                return ts
+        except (ValueError, TypeError, OverflowError):
+            pass
     try:
         # TODO: determine the valid usecases for this, then try to limit the set
         #  ofstrings which may get inadvertently converted to timedeltas

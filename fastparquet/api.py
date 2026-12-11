@@ -1184,6 +1184,7 @@ def _path_to_cats(paths, parts, file_scheme="hive", partition_meta=None):
     string_types = set()
     meta = {"pandas_type": "string", "numpy_type": "object"}
     seen = set()
+    raw_vals = {}
     for path, path_parts in zip(paths, parts):
 
         if file_scheme == "hive":
@@ -1197,12 +1198,15 @@ def _path_to_cats(paths, parts, file_scheme="hive", partition_meta=None):
             if (key, val) in seen:
                 continue
             seen.add((key, val))
+            raw_vals.setdefault(key, set()).add(val)
             tp = val_to_num(val, meta if key in string_types else partition_meta.get(key))
             if isinstance(tp, str):
                 string_types.add(key)
             cats.setdefault(key, set()).add(tp)
 
-    return OrderedDict([(key, list(v)) for key, v in cats.items()])
+    return OrderedDict(
+        [(key, list(raw_vals[key] if key in string_types else v)) for key, v in cats.items()]
+    )
 
 
 def filter_out_stats(rg, filters, schema):

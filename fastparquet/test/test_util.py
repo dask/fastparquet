@@ -83,6 +83,13 @@ def test_val_to_num():
     assert val_to_num('5e-6') == 5e-6
     assert val_to_num('0xabc') == '0xabc'
     assert val_to_num('hello world') == 'hello world'
+    assert val_to_num('RD1') == 'RD1'
+    assert val_to_num('RD8') == 'RD8'
+    assert val_to_num('RD32') == 'RD32'
+    assert val_to_num('ST2020') == 'ST2020'
+    assert val_to_num('T1') == 'T1'
+    assert val_to_num('Jan') == 'Jan'
+    assert val_to_num('0001-01-01') == pd.Timestamp('0001-01-01')
     # The following tests document an idiosyncrasy of val_to_num which is difficult
     # to avoid while timedeltas are supported.
     assert val_to_num('50+20') == pd.to_timedelta('50+20')

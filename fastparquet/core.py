@@ -734,5 +734,8 @@ def read_row_group(file, rg, columns, categories, schema_helper, cats,
             partitions = [('dir%i' % i, v) for (i, v) in enumerate(
                 rg.columns[0].file_path.split('/')[:-1])]
         key, val = [p for p in partitions if p[0] == cat][0]
-        val = val_to_num(val, meta=partition_meta.get(key))
+        if key in partition_meta:
+            val = val_to_num(val, meta=partition_meta.get(key))
+        elif val not in cats[cat]:
+            val = val_to_num(val)
         assign[cat][:] = cats[cat].index(val)
