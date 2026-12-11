@@ -1627,3 +1627,91 @@ def test_string_dictionary_fallback_to_plain(tempdir):
     assert "PLAIN" in encodings and "RLE_DICTIONARY" in encodings
     out = ParquetFile(fn).to_pandas()["s"]
     assert out.tolist() == strings
+
+
+def test_nullable_int_and_bool_with_pandas_metadata_nulls(tempdir):
+    # GH#959: pandas metadata says non-nullable int/bool, but a later row group
+    # contains nulls (e.g. via append or combining files).
+    fn = os.path.join(tempdir, "append_nulls.parquet")
+    df1 = pd.DataFrame(
+        {
+            "cycle": pd.Series([2, 3, 4], dtype="int64"),
+            "flag": pd.Series([True, False, True], dtype="bool"),
+            "small": pd.Series([1, 2, 3], dtype="uint16"),
+            "clean": pd.Series([10, 20, 30], dtype="int64"),
+        }
+    )
+    write(fn, df1, has_nulls=True)
+    df2 = pd.DataFrame(
+        {
+            "cycle": pd.Series([0, pd.NA, 5], dtype="Int64"),
+            "flag": pd.Series([False, pd.NA, True], dtype="boolean"),
+            "small": pd.Series([4, pd.NA, 6], dtype="UInt16"),
+            "clean": pd.Series([40, 50, 60], dtype="int64"),
+        }
+    )
+    write(fn, df2, append=True)
+
+    pf = ParquetFile(fn)
+    assert pf.dtypes["cycle"] == pd.Int64Dtype()
+    assert pf.dtypes["flag"] == pd.BooleanDtype()
+    assert pf.dtypes["small"] == pd.UInt16Dtype()
+    assert pf.dtypes["clean"] == np.dtype("int64")
+
+    out = pf.to_pandas()
+    expected = pd.DataFrame(
+        {
+            "cycle": pd.Series([2, 3, 4, 0, pd.NA, 5], dtype="Int64"),
+            "flag": pd.Series([True, False, True, False, pd.NA, True], dtype="boolean"),
+            "small": pd.Series([1, 2, 3, 4, pd.NA, 6], dtype="UInt16"),
+            "clean": pd.Series([10, 20, 30, 40, 50, 60], dtype="int64"),
+        }
+    )
+    pd.testing.assert_frame_equal(out, expected)
+
+    # With pandas_nulls=False, nullable int columns fall back to float64 with NaN
+    out_float = ParquetFile(fn, pandas_nulls=False).to_pandas()
+    assert out_float["cycle"].dtype == np.dtype("float64")
+    assert pd.isna(out_float["cycle"].iloc[4])
+    assert out_float["clean"].dtype == np.dtype("int64")
+
+
+def test_nullable_int_pandas_metadata_without_stats(tempdir):
+    # When stats are absent and pandas metadata records non-nullable int/bool,
+    # keep the original numpy dtypes rather than promoting to masked types.
+    fn = os.path.join(tempdir, "no_stats.parquet")
+    df = pd.DataFrame(
+        {
+            "a": pd.Series([1, 2, 3], dtype="int64"),
+            "b": pd.Series([True, False, True], dtype="bool"),
+        }
+    )
+    write(fn, df, has_nulls=True, stats=False)
+    pf = ParquetFile(fn)
+    assert pf.dtypes["a"] == np.dtype("int64")
+    assert pf.dtypes["b"] == np.dtype("bool")
+    pd.testing.assert_frame_equal(pf.to_pandas(), df)
+
+
+def test_nullable_int_after_nested_struct_column(tempdir):
+    # Column chunk order in row groups differs from flattened schema order when
+    # a struct column precedes a nullable int column.
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(tempdir, "nested_before_nullable.parquet")
+    tbl = pa.table(
+        {
+            "s": pa.array([{"x": 1, "y": 2}, {"x": 3, "y": 4}]),
+            "i": pa.array([10, None], type=pa.int64()),
+        }
+    )
+    pq.write_table(tbl, fn)
+    pf = ParquetFile(fn)
+    assert pf.dtypes["i"] == pd.Int64Dtype()
+    assert pf.dtypes["s.x"] == np.dtype("int64")
+    assert pf.dtypes["s.y"] == np.dtype("int64")
+    out = pf.to_pandas()
+    assert out["i"].tolist()[:1] == [10]
+    assert pd.isna(out["i"].iloc[1])
+    assert out["s.x"].tolist() == [1, 3]
+    assert out["s.y"].tolist() == [2, 4]
