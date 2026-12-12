@@ -320,6 +320,35 @@ def test_delta_binary_packed(tempdir, typ, page_version):
     assert out.tolist() == expected.tolist()
 
 
+@pytest.mark.parametrize("typ,bits", [("int32", b) for b in range(1, 32)]
+                         + [("int64", b) for b in range(1, 64)])
+def test_delta_binary_packed_bit_widths(tempdir, typ, bits):
+    # GH#1001: miniblock bit widths >= 29 used to decode wrong, >= 57 crashed
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    rng = np.random.default_rng(bits)
+    hi = 2**bits - 1
+    vals = rng.integers(-hi, hi, size=300, endpoint=True).tolist()
+    if typ == "int32":
+        vals = [min(max(v, -2**31), 2**31 - 1) for v in vals]
+    vals[:3] = [0, hi if typ == "int64" or bits < 31 else 2**31 - 1, 1]
+    fn = os.path.join(tempdir, "delta_width.parquet")
+    pq.write_table(pa.table({"v": pa.array(vals, typ)}), fn, use_dictionary=False,
+                   column_encoding={"v": "DELTA_BINARY_PACKED"})
+    assert fastparquet.ParquetFile(fn).to_pandas()["v"].tolist() == vals
+
+
+def test_delta_binary_packed_full_int64_range(tempdir):
+    # deltas between the int64 extremes need all 64 bits
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    vals = [-2**63, 2**63 - 1, 0, -2**63, 1, 2**63 - 1] * 30
+    fn = os.path.join(tempdir, "delta_width64.parquet")
+    pq.write_table(pa.table({"v": pa.array(vals, "int64")}), fn, use_dictionary=False,
+                   column_encoding={"v": "DELTA_BINARY_PACKED"})
+    assert fastparquet.ParquetFile(fn).to_pandas()["v"].tolist() == vals
+
+
 @pytest.mark.parametrize("page_version", ["1.0", "2.0"])
 @pytest.mark.parametrize("with_nulls", [False, True])
 def test_rle_boolean(tempdir, page_version, with_nulls):
