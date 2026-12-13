@@ -166,3 +166,21 @@ def test_read_escaped_partition_values_from_pyarrow(tempdir):
     out = ParquetFile(tempdir).to_pandas().sort_values('val')
     assert out['key'].astype(str).tolist() == ['America/New_York', 'a b',
                                                'x=y']
+
+
+def test_drill_partition_values_with_separators_roundtrip(tempdir):
+    df = pd.DataFrame({'key': SEPARATOR_VALUES,
+                       'val': range(len(SEPARATOR_VALUES))})
+    write(tempdir, df, file_scheme='drill', partition_on=['key'])
+
+    subdirs = sorted(d for d in os.listdir(tempdir)
+                     if os.path.isdir(os.path.join(tempdir, d)))
+    assert len(subdirs) == len(SEPARATOR_VALUES)
+    for d in subdirs:
+        assert os.listdir(os.path.join(tempdir, d)) == ['part.0.parquet']
+
+    pf = ParquetFile(tempdir)
+    assert pf.file_scheme == 'drill'
+    assert sorted(pf.cats['dir0']) == sorted(SEPARATOR_VALUES)
+    out = pf.to_pandas().sort_values('val')
+    assert out['dir0'].astype(str).tolist() == SEPARATOR_VALUES

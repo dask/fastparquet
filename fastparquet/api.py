@@ -1178,7 +1178,7 @@ def _path_to_cats(paths, parts, file_scheme="hive", partition_meta=None):
             if not hivehits:
                 raise ValueError("Not a hive scheme")
         if file_scheme == "drill":
-            hivehits = [(f"dir{i}", v) for i, v in enumerate(path_parts)]
+            hivehits = [(f"dir{i}", unquote(v)) for i, v in enumerate(path_parts)]
         for key, val in hivehits:
 
             if (key, val) in seen:

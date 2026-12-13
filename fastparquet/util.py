@@ -48,7 +48,7 @@ _HIVE_ESCAPES = {c: "%%%02X" % ord(c) for c in "%/\\="}
 
 
 def hive_escape(value):
-    """Escape a partition value for use in a hive directory name"""
+    """Escape a partition value for use in a hive or drill directory name"""
     return "".join(_HIVE_ESCAPES.get(c, c) for c in value)
 
 

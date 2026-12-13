@@ -1222,6 +1222,9 @@ def write(filename, data, row_group_offsets=None,
         Column names passed to groupby in order to split data within each
         row-group, producing a structured directory tree. Note: as with pandas,
         null values will be dropped. Ignored if file_scheme is simple.
+        The characters ``/ \\ = %`` in partition values are written as
+        ``%2F %5C %3D %25`` in directory names, as pyarrow and Spark do, and
+        are unescaped on read.
         Checked when appending to an existing parquet dataset that requested
         partition column names match those of existing parquet data-set.
     fixed_text: {column: int length} or None
@@ -1405,7 +1408,7 @@ def partition_on_columns(data, columns, root_path, partname, fmd,
                 for name, val in zip(columns, key)
             ))
         else:
-            path = join_path(*("%s" % val for val in key))
+            path = join_path(*(hive_escape("%s" % val) for val in key))
         relname = join_path(path, partname)
         mkdirs(join_path(root_path, path))
         fullname = join_path(root_path, path, partname)
