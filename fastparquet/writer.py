@@ -18,7 +18,7 @@ from fastparquet.converted_types import tobson
 from fastparquet.json import json_encoder
 from fastparquet.util import (default_open, default_mkdirs, check_column_names,
                    created_by, get_column_metadata,
-                   norm_col_name, path_string, reset_row_idx, get_fs,
+                   norm_col_name, path_string, hive_escape, reset_row_idx, get_fs,
                    update_custom_metadata)
 from fastparquet.speedups import array_encode_utf8, pack_byte_array
 from fastparquet.cencoding import NumpyIO, ThriftObject, from_buffer
@@ -1226,6 +1226,9 @@ def write(filename, data, row_group_offsets=None,
         Column names passed to groupby in order to split data within each
         row-group, producing a structured directory tree. Note: as with pandas,
         null values will be dropped. Ignored if file_scheme is simple.
+        The characters ``/ \\ = %`` in partition values are written as
+        ``%2F %5C %3D %25`` in directory names, as pyarrow and Spark do, and
+        are unescaped on read.
         Checked when appending to an existing parquet dataset that requested
         partition column names match those of existing parquet data-set.
     fixed_text: {column: int length} or None
@@ -1405,11 +1408,11 @@ def partition_on_columns(data, columns, root_path, partname, fmd,
             key = (key,)
         if with_field:
             path = join_path(*(
-                "%s=%s" % (name, path_string(val))
+                "%s=%s" % (name, hive_escape(path_string(val)))
                 for name, val in zip(columns, key)
             ))
         else:
-            path = join_path(*("%s" % val for val in key))
+            path = join_path(*(hive_escape("%s" % val) for val in key))
         relname = join_path(path, partname)
         mkdirs(join_path(root_path, path))
         fullname = join_path(root_path, path, partname)
