@@ -501,6 +501,8 @@ def read_col(column, schema_helper, infile, use_cat=False,
         and arrow_parts is not None
         and not use_cat
         and se.converted_type == parquet_thrift.ConvertedType.UTF8
+        # repeated (LIST/MAP) values must go through the level assembly below
+        and not schema_helper.max_repetition_level(cmd.path_in_schema)
     )
 
     if use_cat:
