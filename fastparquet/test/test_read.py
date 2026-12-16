@@ -400,6 +400,23 @@ def _as_py(v):
     return v.item() if isinstance(v, np.generic) else v
 
 
+@pytest.mark.parametrize("compression", ["NONE", "SNAPPY"])
+@pytest.mark.parametrize("use_dictionary", [False, True])
+@pytest.mark.parametrize("case", list(NESTED_CASES))
+def test_nested_v2_pages(tempdir, case, use_dictionary, compression):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    typ, vals = NESTED_CASES[case]
+    fn = os.path.join(tempdir, "nested_v2.parquet")
+    # small pages, so most pages have no null or empty lists
+    pq.write_table(pa.table({"c": pa.array(vals * 200, _nested_arrow_type(pa, typ))}), fn,
+                   data_page_version="2.0", use_dictionary=use_dictionary,
+                   compression=compression, data_page_size=128)
+    expected = pq.read_table(fn).to_pandas()["c"]
+    out = fastparquet.ParquetFile(fn).to_pandas()["c"]
+    assert [_as_py(v) for v in out] == [_as_py(v) for v in expected]
+
+
 def test_empty_dictionary_page(tempdir):
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")

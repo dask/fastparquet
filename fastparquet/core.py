@@ -128,23 +128,30 @@ def read_data_page(f, helper, header, metadata, skip_nulls=False,
 
     nval = daph.num_values - num_nulls
     se = helper.schema_element(metadata.path_in_schema)
-    if daph.encoding == parquet_thrift.Encoding.PLAIN:
+    values = read_page_values(io_obj, daph.encoding, metadata, se, nval,
+                              selfmade=selfmade)
+    return definition_levels, repetition_levels, values[:nval]
+
+
+def read_page_values(io_obj, page_encoding, metadata, se, nval, selfmade=False):
+    """Decode the ``nval`` non-null values of a data page, after its levels."""
+    if page_encoding == parquet_thrift.Encoding.PLAIN:
         width = se.type_length
         values = read_plain(io_obj.read(),
                             metadata.type,
-                            int(daph.num_values - num_nulls),
+                            int(nval),
                             width=width,
                             utf=se.converted_type == 0)
-    elif daph.encoding in [parquet_thrift.Encoding.PLAIN_DICTIONARY,
+    elif page_encoding in [parquet_thrift.Encoding.PLAIN_DICTIONARY,
                            parquet_thrift.Encoding.RLE_DICTIONARY,
                            parquet_thrift.Encoding.RLE]:
         # bit_width is stored as single byte.
         if metadata.type == parquet_thrift.Type.BOOLEAN:
             bit_width = 1
-            if daph.encoding == parquet_thrift.Encoding.RLE:
+            if page_encoding == parquet_thrift.Encoding.RLE:
                 # RLE boolean values are prefixed with their 4-byte length
                 io_obj.seek(4, 1)
-        elif daph.encoding == parquet_thrift.Encoding.RLE:
+        elif page_encoding == parquet_thrift.Encoding.RLE:
             bit_width = se.type_length
         else:
             bit_width = io_obj.read_byte()
@@ -154,12 +161,12 @@ def read_data_page(f, helper, header, metadata, skip_nulls=False,
                                    dtype='int%i' % bit_width)
         elif bit_width:
             if bit_width > 8:
-                values = np.empty(daph.num_values-num_nulls, dtype=np.int32)
+                values = np.empty(nval, dtype=np.int32)
                 o = encoding.NumpyIO(values.view('uint8'))
                 encoding.read_rle_bit_packed_hybrid(
                             io_obj, bit_width, io_obj.len-io_obj.tell(), o=o, itemsize=4)
             else:
-                values = np.empty(daph.num_values-num_nulls, dtype=np.uint8)
+                values = np.empty(nval, dtype=np.uint8)
                 o = encoding.NumpyIO(values)
                 encoding.read_rle_bit_packed_hybrid(
                     io_obj, bit_width, io_obj.len-io_obj.tell(), o=o, itemsize=1)
@@ -169,14 +176,56 @@ def read_data_page(f, helper, header, metadata, skip_nulls=False,
                 values = values.data[:nval]
         else:
             values = np.zeros(nval, dtype=np.int8)
-    elif daph.encoding == parquet_thrift.Encoding.DELTA_BINARY_PACKED:
-        values = np.empty(daph.num_values - num_nulls,
+    elif page_encoding == parquet_thrift.Encoding.DELTA_BINARY_PACKED:
+        values = np.empty(nval,
                           dtype=np.int64 if metadata.type == 2 else np.int32)
         o = encoding.NumpyIO(values.view('uint8'))
         encoding.delta_binary_unpack(io_obj, o, longval=metadata.type == 2)
     else:
-        raise NotImplementedError('Encoding %s' % daph.encoding)
-    return definition_levels, repetition_levels, values[:nval]
+        raise NotImplementedError('Encoding %s' % page_encoding)
+    return values[:nval]
+
+
+def read_data_page_v2_nested(f, helper, header, metadata, selfmade=False):
+    """Read a V2 data page of a repeated column: definitions, repetitions, values
+
+    Returns the same as read_data_page, so V1 and V2 pages of nested
+    columns go through the same assembly.
+    """
+    daph = header.data_page_header_v2
+    rep_bytes = np.frombuffer(f.read(daph.repetition_levels_byte_length), "uint8")
+    def_bytes = np.frombuffer(f.read(daph.definition_levels_byte_length), "uint8")
+    size = (header.compressed_page_size - daph.repetition_levels_byte_length -
+            daph.definition_levels_byte_length)
+    uncompressed_size = (header.uncompressed_page_size - daph.repetition_levels_byte_length -
+                         daph.definition_levels_byte_length)
+    raw_bytes = np.frombuffer(f.read(size), "uint8")
+    if daph.is_compressed is None or daph.is_compressed:
+        raw_bytes = decompress_data(raw_bytes, uncompressed_size, metadata.codec)
+
+    max_rep = helper.max_repetition_level(metadata.path_in_schema)
+    repetition_levels = np.empty(daph.num_values, dtype=np.uint8)
+    encoding.read_rle_bit_packed_hybrid(
+        encoding.NumpyIO(rep_bytes), encoding.width_from_max_int(max_rep), len(rep_bytes),
+        encoding.NumpyIO(repetition_levels), itemsize=1)
+
+    definition_levels = None
+    num_nulls = 0
+    max_def = helper.max_definition_level(metadata.path_in_schema)
+    if max_def:
+        definition_levels = np.empty(daph.num_values, dtype=np.uint8)
+        encoding.read_rle_bit_packed_hybrid(
+            encoding.NumpyIO(def_bytes), encoding.width_from_max_int(max_def), len(def_bytes),
+            encoding.NumpyIO(definition_levels), itemsize=1)
+        # unlike num_nulls in the header, this also counts empty and null lists
+        num_nulls = daph.num_values - (definition_levels == max_def).sum()
+        if num_nulls == 0:
+            definition_levels = None
+
+    se = helper.schema_element(metadata.path_in_schema)
+    values = read_page_values(encoding.NumpyIO(raw_bytes), daph.encoding, metadata, se,
+                              daph.num_values - num_nulls, selfmade=selfmade)
+    return definition_levels, repetition_levels, values
 
 
 def skip_definition_bytes(io_obj, num):
@@ -549,17 +598,24 @@ def read_col(column, schema_helper, infile, use_cat=False,
             raise TypeError("Attempt to load as categorical a column with no dictionary")
 
         if ph.type == parquet_thrift.PageType.DATA_PAGE_V2:
-            num += read_data_page_v2(infile, schema_helper, se, ph.data_page_header_v2, cmd,
-                                     dic, assign, num, use_cat, off, ph, row_idx, selfmade=selfmade,
-                                     row_filter=row_filter, arrow_parts=arrow_parts)
-            continue
-        if (selfmade and hasattr(cmd, 'statistics') and
-                getattr(cmd.statistics, 'null_count', 1) == 0):
-            skip_nulls = True
+            if not schema_helper.max_repetition_level(cmd.path_in_schema):
+                num += read_data_page_v2(infile, schema_helper, se, ph.data_page_header_v2, cmd,
+                                         dic, assign, num, use_cat, off, ph, row_idx, selfmade=selfmade,
+                                         row_filter=row_filter, arrow_parts=arrow_parts)
+                continue
+            # repeated columns are assembled from their levels, as for V1 pages
+            page_encoding = ph.data_page_header_v2.encoding
+            defi, rep, val = read_data_page_v2_nested(infile, schema_helper, ph, cmd,
+                                                      selfmade=selfmade)
         else:
-            skip_nulls = False
-        defi, rep, val = read_data_page(infile, schema_helper, ph, cmd,
-                                        skip_nulls, selfmade=selfmade)
+            page_encoding = ph.data_page_header.encoding
+            if (selfmade and hasattr(cmd, 'statistics') and
+                    getattr(cmd.statistics, 'null_count', 1) == 0):
+                skip_nulls = True
+            else:
+                skip_nulls = False
+            defi, rep, val = read_data_page(infile, schema_helper, ph, cmd,
+                                            skip_nulls, selfmade=selfmade)
         max_defi = schema_helper.max_definition_level(cmd.path_in_schema)
         if isinstance(row_filter, np.ndarray):
             io = index_off + len(val)  # will be new index_off
@@ -577,8 +633,8 @@ def read_col(column, schema_helper, infile, use_cat=False,
             # this should never get called
             raise ValueError('Column contains repeated value, must use object '
                              'type, but has assumed type: %s' % assign.dtype)
-        d = ph.data_page_header.encoding in [parquet_thrift.Encoding.PLAIN_DICTIONARY,
-                                             parquet_thrift.Encoding.RLE_DICTIONARY]
+        d = page_encoding in [parquet_thrift.Encoding.PLAIN_DICTIONARY,
+                              parquet_thrift.Encoding.RLE_DICTIONARY]
         if use_cat and not d:
             if not hasattr(catdef, '_set_categories'):
                 raise ValueError('Returning category type requires all chunks'
