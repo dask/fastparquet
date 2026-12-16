@@ -357,6 +357,23 @@ def test_v2_multipage_nullable(tempdir):
     assert out.dropna().tolist() == [v for v in vals if v is not None]
 
 
+def test_logical_type_only(tempdir):
+    # list, map, decimal, time and int columns whose schema elements have a
+    # LogicalType but no converted_type (nor legacy scale/precision) read the
+    # same as when both are set
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(TEST_DATA, "logical_type_only.parquet")
+    pf = fastparquet.ParquetFile(fn)
+    fn2 = os.path.join(tempdir, "with_converted_types.parquet")
+    pq.write_table(pq.read_table(fn), fn2, store_decimal_as_integer=True)
+    out = pf.to_pandas()
+    expected = fastparquet.ParquetFile(fn2).to_pandas()
+    assert list(out.columns) == list(expected.columns)
+    for col in expected.columns:
+        assert out[col].dtype == expected[col].dtype
+        assert str(out[col].tolist()) == str(expected[col].tolist())
+
+
 def test_empty_dictionary_page(tempdir):
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")

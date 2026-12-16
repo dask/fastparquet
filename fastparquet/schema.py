@@ -73,6 +73,52 @@ def flatten(schema, root, name_parts=[]):
             item["isflat"] = True
 
 
+def _implied_converted_type(lt):
+    """ConvertedType equivalent of a LogicalType (see LogicalTypes.md), or None"""
+    CT = parquet_thrift.ConvertedType
+    if lt.STRING is not None:
+        return CT.UTF8
+    if lt.MAP is not None:
+        return CT.MAP
+    if lt.LIST is not None:
+        return CT.LIST
+    if lt.DECIMAL is not None:
+        return CT.DECIMAL
+    if lt.DATE is not None:
+        return CT.DATE
+    if lt.JSON is not None:
+        return CT.JSON
+    if lt.TIME is not None:
+        if lt.TIME.unit.MILLIS is not None:
+            return CT.TIME_MILLIS
+        if lt.TIME.unit.MICROS is not None:
+            return CT.TIME_MICROS
+    if lt.INTEGER is not None:
+        prefix = "INT_" if lt.INTEGER.isSigned else "UINT_"
+        return getattr(CT, prefix + str(lt.INTEGER.bitWidth), None)
+    return None
+
+
+def _set_implied_converted_type(se):
+    """Fill in converted_type from logicalType, when only the latter is set
+
+    ConvertedType is deprecated, so a writer may set only LogicalType; the
+    readers here look at converted_type. TIMESTAMP is read from logicalType
+    directly, so it is not mapped.
+    """
+    if se.converted_type is not None or se.logicalType is None:
+        return
+    ct = _implied_converted_type(se.logicalType)
+    if ct is None:
+        return
+    se.converted_type = ct
+    if ct == parquet_thrift.ConvertedType.DECIMAL:
+        if se.scale is None:
+            se.scale = se.logicalType.DECIMAL.scale
+        if se.precision is None:
+            se.precision = se.logicalType.DECIMAL.precision
+
+
 class SchemaHelper(object):
     """Utility providing convenience methods for schema_elements."""
 
@@ -84,6 +130,7 @@ class SchemaHelper(object):
                 se.name = se.name.decode()
             except AttributeError:
                 pass  # already a str
+            _set_implied_converted_type(se)
         self.root = schema_elements[0]
         self.schema_elements_by_name = dict(
             [(se.name, se) for se in schema_elements])
