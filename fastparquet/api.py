@@ -1205,7 +1205,7 @@ def _path_to_cats(paths, parts, file_scheme="hive", partition_meta=None):
     return OrderedDict([(key, list(v)) for key, v in cats.items()])
 
 
-def filter_out_stats(rg, filters, schema):
+def filter_out_stats(rg, filters, schema, fmd=None):
     """
     According to the filters, should this row-group be excluded
 
@@ -1218,6 +1218,10 @@ def filter_out_stats(rg, filters, schema):
         Structure of each tuple: (column, op, value) where op is one of
         ['==', '=', '!=', '<', '<=', '>', '>=', 'in', 'not in'] and value is
         appropriate for the column in question
+    schema: SchemaHelper
+    fmd: thrift FileMetaData, optional
+        Used for ``column_orders`` and ``created_by``, which decide whether
+        min/max statistics may be used.
 
     Returns
     -------
@@ -1228,7 +1232,9 @@ def filter_out_stats(rg, filters, schema):
         return True
     if len(filters) == 0:
         return False
-    for column in rg.columns:
+    column_orders = getattr(fmd, "column_orders", None) or []
+    created_by = getattr(fmd, "created_by", None)
+    for i, column in enumerate(rg.columns):
         vmax, vmin = None, None
         name = ".".join(column.meta_data.path_in_schema)
         app_filters = [f[1:] for f in filters if f[0] == name]
@@ -1239,9 +1245,10 @@ def filter_out_stats(rg, filters, schema):
                 if s.null_count == column.meta_data.num_values:
                     # skip row groups with no valid values
                     return True
+                order = column_orders[i] if i < len(column_orders) else None
+                max, min = _usable_min_max(s, se, order, created_by)
                 # we cache the converted valuesin the stats object
                 # TODO: keep this somewhere not in a thrift object?
-                max = s.max or s.max_value
                 if max is not None:
                     if not hasattr(s, "converted_max"):
                         b = ensure_bytes(max)
@@ -1251,7 +1258,6 @@ def filter_out_stats(rg, filters, schema):
                             vmax = converted_types.convert(vmax, se)
                         s["converted_max"] = vmax
                     vmax = s["converted_max"]
-                min = s.min or s.min_value
                 if min is not None:
                     if not hasattr(s, "converted_min"):
                         b = ensure_bytes(min)
@@ -1264,6 +1270,41 @@ def filter_out_stats(rg, filters, schema):
                 if filter_val(op, val, vmin, vmax):
                     return True
     return False
+
+
+def _usable_min_max(s, se, order, created_by):
+    """The (max, min) statistics that are valid for pruning, or (None, None)
+
+    - A column order that this reader does not know (anything but
+      TYPE_ORDER) means min/max must be ignored.
+    - INT96 has no defined sort order.
+    - The deprecated ``min``/``max`` fields were written with signed
+      comparison, so they are only valid for signed-order columns, unless
+      fastparquet wrote them.
+    """
+    if order is not None and order.TYPE_ORDER is None:
+        return None, None
+    if se.type == parquet_thrift.Type.INT96:
+        return None, None
+    if s.max_value is not None or s.min_value is not None:
+        return s.max_value, s.min_value
+    if _signed_sort_order(se) or ensure_bytes(created_by or b"").startswith(b"fastparquet"):
+        return s.max, s.min
+    return None, None
+
+
+def _signed_sort_order(se):
+    """Whether the type order of this column is signed"""
+    if se.type in (parquet_thrift.Type.BYTE_ARRAY, parquet_thrift.Type.FIXED_LEN_BYTE_ARRAY):
+        return False
+    unsigned = (parquet_thrift.ConvertedType.UINT_8, parquet_thrift.ConvertedType.UINT_16,
+                parquet_thrift.ConvertedType.UINT_32, parquet_thrift.ConvertedType.UINT_64)
+    if se.converted_type in unsigned:
+        return False
+    integer = getattr(se.logicalType, "INTEGER", None)
+    if integer is not None and integer.isSigned is False:
+        return False
+    return True
 
 
 def statistics(obj):
@@ -1455,12 +1496,12 @@ def filter_row_groups(pf, filters, as_idx: bool = False):
 {!s}.'.format(wrong_cols))
     if as_idx:
         return [i for i, rg in enumerate(pf.row_groups) if any([
-                   not(filter_out_stats(rg, and_filters, pf.schema)) and
+                   not(filter_out_stats(rg, and_filters, pf.schema, pf.fmd)) and
                    not(filter_out_cats(rg, and_filters, pf.partition_meta))
                    for and_filters in filters])]
     else:
         return [rg for rg in pf.row_groups if any([
-                   not(filter_out_stats(rg, and_filters, pf.schema)) and
+                   not(filter_out_stats(rg, and_filters, pf.schema, pf.fmd)) and
                    not(filter_out_cats(rg, and_filters, pf.partition_meta))
                    for and_filters in filters])]            
 

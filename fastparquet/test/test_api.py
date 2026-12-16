@@ -21,7 +21,7 @@ from .util import tempdir
 import fastparquet
 from fastparquet import write, ParquetFile
 from fastparquet.api import (statistics, sorted_partitioned_columns, filter_in,
-                             filter_not_in, row_groups_map)
+                             filter_not_in, filter_row_groups, row_groups_map)
 from fastparquet.util import PANDAS_VERSION, join_path
 
 TEST_DATA = "test-data"
@@ -595,6 +595,50 @@ def test_filter_stats(tempdir):
     pf = ParquetFile(tempdir)
     out = pf.to_pandas(filters=[('x', '>=', 5)])
     assert out.x.tolist() == [5, 6, 7]
+
+
+def _pyarrow_file(tempdir, arr, name="c"):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(tempdir, "stats.parquet")
+    pq.write_table(pa.table({name: arr}), fn)
+    return ParquetFile(fn)
+
+
+def test_filter_stats_unknown_column_order(tempdir):
+    # min/max under a column order the reader doesn't know must be ignored
+    pa = pytest.importorskip("pyarrow")
+    pf = _pyarrow_file(tempdir, pa.array(range(100), pa.int32()))
+    assert pf.fmd.column_orders[0].TYPE_ORDER is not None
+    assert len(filter_row_groups(pf, [("c", "<", -5)])) == 0
+    pf.fmd.column_orders = [fastparquet.parquet_thrift.ColumnOrder()]
+    assert len(filter_row_groups(pf, [("c", "<", -5)])) == 1
+
+
+def test_filter_stats_deprecated_unsigned(tempdir):
+    # deprecated min/max were computed with signed order, so they are not
+    # valid for unsigned columns (unless fastparquet wrote them)
+    pa = pytest.importorskip("pyarrow")
+    pf = _pyarrow_file(tempdir, pa.array([0, 2**31 + 5], pa.uint32()))
+    s = pf.row_groups[0].columns[0].meta_data.statistics
+    # as signed int32, 2**31 + 5 is the minimum
+    s.min, s.max = s.max_value, s.min_value
+    s.min_value = s.max_value = None
+    assert len(filter_row_groups(pf, [("c", "==", 0)])) == 1
+    pf.fmd.created_by = "fastparquet-python version 2026.11.0 (build 0)"
+    assert len(filter_row_groups(pf, [("c", "==", 0)])) == 0
+
+
+def test_filter_stats_int96(tempdir):
+    # INT96 has no defined sort order; its statistics must not be used
+    # (comparing them with a Timestamp also raised TypeError)
+    df = pd.DataFrame({"c": pd.to_datetime(["1970-01-01", "1970-01-02", "2000-01-01"])})
+    fn = os.path.join(tempdir, "int96.parquet")
+    write(fn, df, times="int96", stats=True)
+    pf = ParquetFile(fn)
+    assert pf.row_groups[0].columns[0].meta_data.statistics.min is not None
+    out = pf.to_pandas(filters=[("c", ">", pd.Timestamp("1970-01-01"))])
+    assert len(out) == 3
 
 
 @pytest.mark.parametrize("vals,vmin,vmax,expected_in, expected_not_in", [
