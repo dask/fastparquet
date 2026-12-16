@@ -357,6 +357,66 @@ def test_v2_multipage_nullable(tempdir):
     assert out.dropna().tolist() == [v for v in vals if v is not None]
 
 
+NESTED_CASES = {
+    "list_int": ("list<int32>", [[1, 2], None, [3], [], [None, 4]]),
+    "list_int_no_nulls": ("list<int32>", [[1, 2], [3], [4, 5, 6]]),
+    "list_str": ("list<string>", [["a", "bb"], None, [], ["ccc", None]]),
+    "map": ("map<string,int64>", [[("a", 1), ("b", 2)], None, [], [("c", 3)]]),
+}
+
+
+def _nested_arrow_type(pa, typ):
+    return {
+        "list<int32>": pa.list_(pa.int32()),
+        "list<string>": pa.list_(pa.string()),
+        "map<string,int64>": pa.map_(pa.string(), pa.int64()),
+    }[typ]
+
+
+@pytest.mark.parametrize("use_dictionary", [False, True])
+@pytest.mark.parametrize("case", list(NESTED_CASES))
+def test_nested_strings_plain(tempdir, case, use_dictionary):
+    # repeated string values must not take the arrow-string path, which
+    # skips the list/map assembly
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    typ, vals = NESTED_CASES[case]
+    fn = os.path.join(tempdir, "nested.parquet")
+    pq.write_table(pa.table({"c": pa.array(vals * 20, _nested_arrow_type(pa, typ))}), fn,
+                   use_dictionary=use_dictionary)
+    expected = pq.read_table(fn).to_pandas()["c"]
+    out = fastparquet.ParquetFile(fn).to_pandas()["c"]
+    assert [_as_py(v) for v in out] == [_as_py(v) for v in expected]
+
+
+def _as_py(v):
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return None
+    if isinstance(v, dict):
+        # fastparquet returns maps as dicts, pyarrow as lists of pairs
+        return [(k, _as_py(x)) for k, x in v.items()]
+    if isinstance(v, (list, np.ndarray)):
+        return [(x[0], _as_py(x[1])) if isinstance(x, tuple) else _as_py(x) for x in v]
+    return v.item() if isinstance(v, np.generic) else v
+
+
+@pytest.mark.parametrize("compression", ["NONE", "SNAPPY"])
+@pytest.mark.parametrize("use_dictionary", [False, True])
+@pytest.mark.parametrize("case", list(NESTED_CASES))
+def test_nested_v2_pages(tempdir, case, use_dictionary, compression):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    typ, vals = NESTED_CASES[case]
+    fn = os.path.join(tempdir, "nested_v2.parquet")
+    # small pages, so most pages have no null or empty lists
+    pq.write_table(pa.table({"c": pa.array(vals * 200, _nested_arrow_type(pa, typ))}), fn,
+                   data_page_version="2.0", use_dictionary=use_dictionary,
+                   compression=compression, data_page_size=128)
+    expected = pq.read_table(fn).to_pandas()["c"]
+    out = fastparquet.ParquetFile(fn).to_pandas()["c"]
+    assert [_as_py(v) for v in out] == [_as_py(v) for v in expected]
+
+
 def test_empty_dictionary_page(tempdir):
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
