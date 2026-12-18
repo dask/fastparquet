@@ -163,10 +163,10 @@ jobs:
         shell: bash -l {0}
         run: |
           PY_IGNORE_IMPORTMISMATCH=1 pytest -v  fastparquet/ # fastparquet test suite against dev pandas
-          cd pandas
-          PY_IGNORE_IMPORTMISMATCH=1 pytest --verbose pandas/tests/io/test_parquet.py -o xfail_strict=False
+          # Run the installed pandas tests: inside the source checkout, `import pandas` finds the unbuilt sources
+          pytest --verbose --pyargs pandas.tests.io.test_parquet -o xfail_strict=False
           # Test parquet with different filesystems
-          PY_IGNORE_IMPORTMISMATCH=1 pytest --verbose pandas/tests/io/test_gcs.py pandas/tests/io/test_fsspec.py -k "parquet" -o xfail_strict=False
+          pytest --verbose --pyargs pandas.tests.io.test_gcs pandas.tests.io.test_fsspec -k "parquet" -o xfail_strict=False
 
   win:
     name: win
