@@ -137,7 +137,7 @@ jobs:
       - name: Setup conda
         uses: conda-incubator/setup-miniconda@v3
         with:
-          environment-file: ci/environment-py311.yml
+          environment-file: ci/environment-py312.yml
 
       - name: Fetch pandas
         uses: actions/checkout@v4
@@ -149,8 +149,9 @@ jobs:
       - name: Install fastparquet and pandas
         shell: bash -l {0}
         run: |
-          # pandas main builds against numpy via meson (needs numpy>=2 for numpy-config),
-          # so match its build requirements before building fastparquet against the same numpy
+          # pandas main needs Python>=3.12 and builds against numpy via meson (numpy>=2 for
+          # numpy-config), so match its build requirements before building fastparquet
+          conda install -y pip
           pip install "numpy>=2.0.0,!=2.5.0" "Cython>=3.2.4" "meson>=1.7.0" "meson-python>=0.19.0" versioneer
           pip install hypothesis
           pip install pytest-localserver pytest-xdist pytest-asyncio
