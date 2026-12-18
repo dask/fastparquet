@@ -137,7 +137,7 @@ jobs:
       - name: Setup conda
         uses: conda-incubator/setup-miniconda@v3
         with:
-          environment-file: ci/environment-py311.yml
+          environment-file: ci/environment-py312.yml
 
       - name: Fetch pandas
         uses: actions/checkout@v4
@@ -149,10 +149,12 @@ jobs:
       - name: Install fastparquet and pandas
         shell: bash -l {0}
         run: |
-          pip install Cython
+          # pandas main needs Python>=3.12 and builds against numpy via meson (numpy>=2 for
+          # numpy-config), so match its build requirements before building fastparquet
+          conda install -y pip
+          pip install "numpy>=2.0.0,!=2.5.0" "Cython>=3.2.4" "meson>=1.7.0" "meson-python>=0.19.0" versioneer
           pip install hypothesis
           pip install pytest-localserver pytest-xdist pytest-asyncio
-          pip install meson-python versioneer # Needed for pandas build
           python setup.py build_ext --inplace
           pip uninstall -y pandas  # remove site-packages version
           python -m pip install ./pandas --no-build-isolation -C compile-args="-j4"
@@ -161,10 +163,10 @@ jobs:
         shell: bash -l {0}
         run: |
           PY_IGNORE_IMPORTMISMATCH=1 pytest -v  fastparquet/ # fastparquet test suite against dev pandas
-          cd pandas
-          PY_IGNORE_IMPORTMISMATCH=1 pytest --verbose pandas/tests/io/test_parquet.py -o xfail_strict=False
+          # Run the installed pandas tests: inside the source checkout, `import pandas` finds the unbuilt sources
+          pytest --verbose --pyargs pandas.tests.io.test_parquet -o xfail_strict=False
           # Test parquet with different filesystems
-          PY_IGNORE_IMPORTMISMATCH=1 pytest --verbose pandas/tests/io/test_gcs.py pandas/tests/io/test_fsspec.py -k "parquet" -o xfail_strict=False
+          pytest --verbose --pyargs pandas.tests.io.test_gcs pandas.tests.io.test_fsspec -k "parquet" -o xfail_strict=False
 
   win:
     name: win
