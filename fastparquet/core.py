@@ -560,16 +560,24 @@ def read_col(column, schema_helper, infile, use_cat=False,
                                         skip_nulls, selfmade=selfmade)
         max_defi = schema_helper.max_definition_level(cmd.path_in_schema)
         if isinstance(row_filter, np.ndarray):
-            io = index_off + len(val)  # will be new index_off
-            if row_filter[index_off:index_off+len(val)].sum() == 0:
-                num += len(defi) if defi is not None else len(val)
+            if defi is not None:
+                page_rows = len(defi)
+            elif rep is not None:
+                page_rows = len(rep)
+            else:
+                page_rows = len(val)
+            io = index_off + page_rows  # will be new index_off
+            mask = row_filter[index_off:io]
+            if mask.sum() == 0:
+                # Nothing is selected from this page; move on to the next one.
+                index_off = io
                 continue
             if defi is not None:
-                val = val[row_filter[index_off:index_off+len(defi)][defi == max_defi]]
-                defi = defi[row_filter[index_off:index_off+len(defi)]]
+                val = val[mask[defi == max_defi]]
+                defi = defi[mask]
             else:
-                val = val[row_filter[index_off:index_off+len(val)]]
-            rep = rep[row_filter[index_off:index_off+len(defi)]] if rep is not None else rep
+                val = val[mask]
+            rep = rep[mask] if rep is not None else rep
             index_off = io
         if rep is not None and assign.dtype.kind != 'O':  # pragma: no cover
             # this should never get called
