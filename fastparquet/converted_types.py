@@ -58,7 +58,7 @@ complex = {
     parquet_thrift.ConvertedType.INT_32: np.dtype('int32'),
     parquet_thrift.ConvertedType.INT_64: np.dtype('int64'),
     parquet_thrift.ConvertedType.TIME_MILLIS: np.dtype('<m8[ms]'),
-    parquet_thrift.ConvertedType.DATE: np.dtype('<M8[ns]'),
+    parquet_thrift.ConvertedType.DATE: np.dtype('<M8[s]'),
     parquet_thrift.ConvertedType.TIMESTAMP_MILLIS: np.dtype('<M8[ms]'),
     parquet_thrift.ConvertedType.TIME_MICROS: np.dtype('<m8[us]'),
     parquet_thrift.ConvertedType.TIMESTAMP_MICROS: np.dtype('<M8[us]')
@@ -172,7 +172,7 @@ def convert(data, se, timestamp96=True, dtype=None):
             # pandas 3+: data is already an arrow-backed string array (decoded),
             # no further conversion needed.
             return data
-        if data.dtype != "O" or (len(data) == 1 and not isinstance(data[0], str)):
+        if data.dtype != "O" or (len(data) and isinstance(data[0], bytes)):
             # fixed-length byte string (e.g. FIXED_LEN_BYTE_ARRAY): decode to str
             return pd.Series(data).str.decode("utf8").values
         # already converted in speedups.unpack_byte_array
@@ -181,31 +181,32 @@ def convert(data, se, timestamp96=True, dtype=None):
         scale_factor = 10**-se.scale
         if data.dtype.kind in ['i', 'f']:
             return data * scale_factor
-        else:  # byte-string
-            # Handle both FIXED_LEN_BYTE_ARRAY and BYTE_ARRAY
-            if se.type == parquet_thrift.Type.FIXED_LEN_BYTE_ARRAY:
-                # Fixed-length: use buffer slicing approach
-                # This handles the case where numpy may truncate during iteration
-                # (see commit 53ceac2dbb141b76f603318a5cc0f78e64769d62)
-                its = data.dtype.itemsize 
-                by = data.tobytes()
-                return np.array([
-                    int.from_bytes(
-                        by[i * its:(i + 1) * its],
-                        byteorder='big', signed=True
-                    ) * scale_factor
-                    for i in range(len(data))
-                ])
-            else:
-                # Variable-length (BYTE_ARRAY): iterate over elements directly
-                # Each element is a bytes object in the object array
-                return np.array([
-                    int.from_bytes(d, byteorder='big', signed=True) * scale_factor
-                    for d in data
-                ])
+        elif data.dtype.kind == 'S':
+            # Numpy fixed-width bytes array: read each value from the buffer,
+            # since numpy may truncate the items when iterating.
+            its = data.dtype.itemsize
+            by = data.tobytes()
+            return np.array([
+                int.from_bytes(
+                    by[i * its:(i + 1) * its],
+                    byteorder='big', signed=True
+                ) * scale_factor
+                for i in range(len(data))
+            ])
+        else:
+            # BYTE_ARRAY or FIXED_LEN_BYTE_ARRAY values as bytes objects
+            return np.array([
+                int.from_bytes(d, byteorder='big', signed=True) * scale_factor
+                for d in data
+            ])
     elif ctype == parquet_thrift.ConvertedType.DATE:
-        data = data * DAYS_TO_NANOS
-        return data.view('datetime64[ns]')
+        # Seconds since the epoch: nanosecond datetime64 wraps for dates
+        # outside the years 1677-2262.
+        data = data.astype('int64') * 86400
+        result = data.view('datetime64[s]')
+        if dtype is not None and hasattr(dtype, 'kind') and dtype.kind == 'M' and dtype != result.dtype:
+            return result.astype(dtype, casting='unsafe')
+        return result
     elif ctype == parquet_thrift.ConvertedType.TIME_MILLIS:
         # this was not covered by new pandas time units
         data = data.astype('int64')
