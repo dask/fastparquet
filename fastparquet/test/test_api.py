@@ -1130,6 +1130,28 @@ def test_row_filter(tempdir):
     ]
 
 
+def test_row_filter_nullable(tempdir):
+    # comparisons on masked columns give NA for null rows
+    fn = os.path.join(tempdir, 'test.parquet')
+    df = pd.DataFrame({
+        'a': pd.array([1, None, 3, 4, None, 6], dtype='Int64'),
+        'b': pd.array([True, None, False, True, False, None], dtype='boolean'),
+        'c': range(6)
+    })
+    write(fn, df)
+    pf = ParquetFile(fn)
+    assert pf.to_pandas(filters=[('a', '>', 3)], row_filter=True
+                        ).c.tolist() == [3, 5]
+    assert pf.to_pandas(filters=[('a', '!=', 3)], row_filter=True
+                        ).c.tolist() == [0, 3, 5]
+    assert pf.to_pandas(filters=[('b', '==', True)], row_filter=True
+                        ).c.tolist() == [0, 3]
+    assert pf.to_pandas(filters=[[('a', '>=', 3), ('b', '==', False)]],
+                        row_filter=True).c.tolist() == [2]
+    out = pf.to_pandas(filters=[('a', '<', 4)], row_filter=True)
+    assert out.a.tolist() == [1, 3]
+
+
 def test_custom_row_filter(tempdir):
     dn = os.path.join(tempdir, 'test_parquet')
     row_group_idx = [0,2,5,8,11]
