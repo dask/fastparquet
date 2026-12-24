@@ -683,7 +683,7 @@ scheme is 'simple'.")
                 elif op == "not in":
                     out |= ~np.asarray(df[name].isin(val), dtype=bool)
                 elif op in ops:
-                    out |= np.asarray(ops[op](df[name], val), dtype=bool)
+                    out |= ops[op](df[name], val).to_numpy(dtype=bool, na_value=False)
                 elif op == "~":
                     out |= ~np.asarray(df[name], dtype=bool)
             else:
@@ -696,7 +696,7 @@ scheme is 'simple'.")
                     elif op == "not in":
                         and_part &= ~np.asarray(df[name].isin(val), dtype=bool)
                     elif op in ops:
-                        and_part &= np.asarray(ops[op](df[name], val), dtype=bool)
+                        and_part &= ops[op](df[name], val).to_numpy(dtype=bool, na_value=False)
                     elif op == "~":
                         and_part &= ~np.asarray(df[name], dtype=bool)
                 out |= and_part
