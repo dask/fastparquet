@@ -598,6 +598,62 @@ def test_row_filter_nulls(tempdir):
     assert len(out) == 3
 
 
+def test_row_filter_multipage(tempdir):
+    # https://github.com/dask/fastparquet/issues/1023
+    # Ten rows per V1 data page, two pages in one row group.
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(tempdir, "multipage.parquet")
+    pq.write_table(
+        pa.table({"c": pa.array(range(20), pa.int64())}),
+        fn,
+        use_dictionary=False,
+        data_page_version="1.0",
+        data_page_size=1,
+        write_batch_size=10,
+    )
+    pf = fastparquet.ParquetFile(fn)
+
+    # Matches only in the second page; the first page has none.
+    assert pf.to_pandas(
+        filters=[("c", ">", 14)], row_filter=True
+    ).c.tolist() == [15, 16, 17, 18, 19]
+    # Matches only in the first page.
+    assert pf.to_pandas(
+        filters=[("c", "<", 5)], row_filter=True
+    ).c.tolist() == [0, 1, 2, 3, 4]
+    # Matches in both pages, and in none.
+    assert pf.to_pandas(
+        filters=[("c", "in", [1, 12, 19])], row_filter=True
+    ).c.tolist() == [1, 12, 19]
+    assert pf.to_pandas(filters=[("c", ">", 100)], row_filter=True).c.tolist() == []
+
+
+def test_row_filter_multipage_nulls(tempdir):
+    # https://github.com/dask/fastparquet/issues/1023
+    # Pages with nulls must keep the row filter aligned with each page.
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(tempdir, "multipage_nulls.parquet")
+    d = [None if i in (1, 12, 17) else float(i) for i in range(20)]
+    pq.write_table(
+        pa.table({"c": pa.array(range(20), pa.int64()), "d": pa.array(d, pa.float64())}),
+        fn,
+        use_dictionary=False,
+        data_page_version="1.0",
+        data_page_size=1,
+        write_batch_size=10,
+    )
+    pf = fastparquet.ParquetFile(fn)
+    out = pf.to_pandas(filters=[("c", ">", 14)], row_filter=True)
+    assert out.c.tolist() == [15, 16, 17, 18, 19]
+    assert pd.isna(out.d.tolist()).tolist() == [False, False, True, False, False]
+    assert out.d.dropna().tolist() == [15.0, 16.0, 18.0, 19.0]
+    out = pf.to_pandas(filters=[("c", "<", 5)], row_filter=True)
+    assert out.c.tolist() == [0, 1, 2, 3, 4]
+    assert pd.isna(out.d.tolist()).tolist() == [False, True, False, False, False]
+
+
 def test_big_definitions(tempdir):
     # https://github.com/dask/fastparquet/issues/604
     values = [
