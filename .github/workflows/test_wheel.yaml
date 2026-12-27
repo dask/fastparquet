@@ -25,6 +25,7 @@ jobs:
       CIBW_BEFORE_ALL: "pip install numpy cython"
       CIBW_SKIP: ${{ matrix.skip }}
       CIBW_ARCHS_LINUX: ${{ matrix.linux_archs }}
+      CIBW_ARCHS_WINDOWS: native
       CIBW_ARCHS_MACOS: x86_64 universal2
       CIBW_TEST_SKIP: "*"
       CIBW_BUILD: "cp311-*"
