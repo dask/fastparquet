@@ -17,7 +17,7 @@ from cpython cimport (
     PyBytes_FromStringAndSize, PyBytes_GET_SIZE, PyUnicode_DecodeUTF8,
 )
 from libc.string cimport memcpy
-from libc.stdint cimport int8_t, uint8_t, uint32_t, int32_t, uint64_t, int64_t
+from libc.stdint cimport int8_t, int16_t, uint8_t, uint32_t, int32_t, uint64_t, int64_t
 
 
 cpdef void read_rle(NumpyIO file_obj, int32_t header, int32_t bit_width, NumpyIO o, int32_t itemsize=4) noexcept:
@@ -529,8 +529,64 @@ cdef uint64_t long_zigzag(int64_t n) noexcept:
     return (n << 1) ^ (n >> 63)
 
 
+cdef void skip_thrift(NumpyIO data, uint8_t typ):
+    cdef uint8_t byte, ktype, vtype
+    cdef int32_t size, _
+    if typ == 1 or typ == 2:
+        return
+    elif typ == 3:
+        data.seek(1, 1)
+    elif typ == 4 or typ == 5 or typ == 6:
+        read_unsigned_var_int(data)
+    elif typ == 7:
+        data.seek(8, 1)
+    elif typ == 8:
+        size = read_unsigned_var_int(data)
+        data.seek(size, 1)
+    elif typ == 9 or typ == 10:
+        byte = data.read_byte()
+        if byte >= 0xf0:
+            size = read_unsigned_var_int(data)
+        else:
+            size = (byte & 0xf0) >> 4
+        ktype = byte & 0x0f
+        for _ in range(size):
+            if ktype == 1 or ktype == 2:
+                data.seek(1, 1)
+            else:
+                skip_thrift(data, ktype)
+    elif typ == 11:
+        size = read_unsigned_var_int(data)
+        if size:
+            byte = data.read_byte()
+            ktype = (byte & 0xf0) >> 4
+            vtype = byte & 0x0f
+            for _ in range(size):
+                if ktype == 1 or ktype == 2:
+                    data.seek(1, 1)
+                else:
+                    skip_thrift(data, ktype)
+                if vtype == 1 or vtype == 2:
+                    data.seek(1, 1)
+                else:
+                    skip_thrift(data, vtype)
+    elif typ == 12:
+        while True:
+            byte = data.read_byte()
+            if byte == 0:
+                break
+            if (byte & 0xf0) == 0:
+                read_unsigned_var_int(data)
+            skip_thrift(data, byte & 0x0f)
+    elif typ == 13:
+        data.seek(16, 1)
+    else:
+        raise ValueError("Unknown thrift type %d" % typ)
+
+
 cpdef dict read_thrift(NumpyIO data):
-    cdef char byte, id = 0, bit
+    cdef uint8_t byte, bit
+    cdef int16_t id = 0
     cdef int32_t size
     cdef dict out = {}
     cdef bint hasi64 = 0
@@ -540,7 +596,10 @@ cpdef dict read_thrift(NumpyIO data):
         byte = data.read_byte()
         if byte == 0:
             break
-        id += (byte & 0b11110000) >> 4
+        if (byte & 0b11110000) == 0:
+            id = <int16_t>zigzag_long(read_unsigned_var_int(data))
+        else:
+            id += (byte & 0b11110000) >> 4
         bit = byte & 0b00001111
         if bit == 5:
             out[id] = zigzag_long(read_unsigned_var_int(data))
@@ -573,7 +632,7 @@ cpdef dict read_thrift(NumpyIO data):
             # I8
             out[id] = data.read_byte()
         else:
-            print("Corrupted thrift data at ", data.tell(), ": ", id, bit)
+            skip_thrift(data, bit)
     if hasi32:
         if hasi64:
             out["i32list"] = i32

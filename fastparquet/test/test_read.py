@@ -52,6 +52,13 @@ def test_read_footer():
     assert set(p.columns) == snames - {"schema"}
 
 
+def test_read_long_form_thrift_field():
+    """Field headers with delta 0 store the field id explicitly."""
+    fn = os.path.join(TEST_DATA, "long_form_field.parquet")
+    out = fastparquet.ParquetFile(fn).to_pandas()
+    assert out["x"].tolist() == [1, 2, 3]
+
+
 files = [os.path.join(TEST_DATA, p) for p in
          ["gzip-nation.impala.parquet",
           "nation.dict.parquet",
