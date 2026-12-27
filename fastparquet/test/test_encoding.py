@@ -130,6 +130,22 @@ def zigzag(n):
     return (n << 1) ^ (n >> 63)
 
 
+def test_read_thrift_long_form_field_id():
+    # field 200 is long form (delta 0); field 201 is short form with delta 1
+    raw = b'\x05\x90\x03\x54\x15\x00\x00'
+    out = cencoding.read_thrift(cencoding.NumpyIO(np.frombuffer(raw, np.uint8)))
+    assert out[200] == 42
+    assert out[201] == 0
+
+
+def test_read_thrift_skips_unknown_value_type():
+    # field 1 is a map (unknown to read_thrift); field 2 is an i32 set to 42
+    raw = b'\x1b\x01\x55\x0e\x12\x15\x54\x00'
+    out = cencoding.read_thrift(cencoding.NumpyIO(np.frombuffer(raw, np.uint8)))
+    assert 1 not in out
+    assert out[2] == 42
+
+
 def test_delta_from_def_1():
     # https://github.com/apache/parquet-format/blob/master/Encodings.md#example-1
     expected = [1, 2, 3, 4, 5]
