@@ -1627,3 +1627,150 @@ def test_string_dictionary_fallback_to_plain(tempdir):
     assert "PLAIN" in encodings and "RLE_DICTIONARY" in encodings
     out = ParquetFile(fn).to_pandas()["s"]
     assert out.tolist() == strings
+
+
+@pytest.mark.parametrize(
+    "unit,val,expected_unit",
+    [
+        ("s", 1_000_000_000, "ms"),
+        ("ms", 1_000_000_000_000, "ms"),
+        ("us", 1_000_000_000_000_000, "us"),
+        ("ns", 1_000_000_000_000_000_000, "ns"),
+    ],
+)
+@pytest.mark.parametrize("tz", [None, "UTC", "America/New_York"])
+def test_timestamp_is_adjusted_to_utc_without_pandas_metadata(
+    tempdir, unit, val, expected_unit, tz
+):
+    # GH#1020: timestamps with isAdjustedToUTC=True and no pandas metadata
+    # should read as UTC-aware rather than tz-naive
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(tempdir, "ts.parquet")
+    table = pa.table({"t": pa.array([val, None], pa.timestamp(unit, tz=tz))})
+    pq.write_table(table, fn, version="2.6")
+
+    exp_unit = "ns" if PANDAS_VERSION.major < 2 else expected_unit
+    pf = ParquetFile(fn)
+    assert not pf.has_pandas_metadata
+    got = pf.to_pandas()["t"]
+    exp = table.to_pandas()["t"]
+
+    if tz is None:
+        assert pf.tz is None
+        assert got.dt.tz is None
+        assert str(got.dtype) == f"datetime64[{exp_unit}]"
+        assert got.iloc[0] == exp.iloc[0]
+        assert pd.isna(got.iloc[1])
+    else:
+        assert pf.tz == {"t": "UTC"}
+        assert str(pf.dtypes["t"]) == f"datetime64[{exp_unit}, UTC]"
+        assert str(got.dtype) == f"datetime64[{exp_unit}, UTC]"
+        assert got.iloc[0] == exp.iloc[0].tz_convert("UTC")
+        assert pd.isna(got.iloc[1])
+
+
+def test_timestamp_is_adjusted_to_utc_mixed_and_precedence(tempdir):
+    # GH#1020: mixed naive/UTC columns without pandas metadata, empty table,
+    # index & slicing, partial pandas metadata, and full metadata precedence
+    import json
+
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    exp_unit = "ns" if PANDAS_VERSION.major < 2 else "us"
+
+    # Mixed naive + adjusted-to-UTC without pandas metadata
+    fn_mixed = os.path.join(tempdir, "mixed.parquet")
+    val = 1_000_000_000_000_000
+    table = pa.table(
+        {
+            "utc_col": pa.array([val, None], pa.timestamp("us", tz="America/New_York")),
+            "naive_col": pa.array([val, None], pa.timestamp("us", tz=None)),
+        }
+    )
+    pq.write_table(table, fn_mixed, version="2.6")
+
+    pf = ParquetFile(fn_mixed)
+    assert pf.tz == {"utc_col": "UTC"}
+    df = pf.to_pandas()
+    assert str(df["utc_col"].dtype) == f"datetime64[{exp_unit}, UTC]"
+    assert str(df["naive_col"].dtype) == f"datetime64[{exp_unit}]"
+    assert df["utc_col"].iloc[0] == pd.Timestamp(val, unit="us", tz="UTC")
+    assert pd.isna(df["utc_col"].iloc[1])
+
+    # Slicing row groups and using UTC column as index
+    df_rg = pf[0].to_pandas()
+    assert str(df_rg["utc_col"].dtype) == f"datetime64[{exp_unit}, UTC]"
+    df_idx = pf.to_pandas(index="utc_col")
+    assert str(df_idx.index.dtype) == f"datetime64[{exp_unit}, UTC]"
+
+    # Empty table (0 rows) without pandas metadata
+    fn_empty = os.path.join(tempdir, "empty.parquet")
+    empty_table = pa.table({"t": pa.array([], pa.timestamp("us", tz="UTC"))})
+    pq.write_table(empty_table, fn_empty, version="2.6")
+    pf_empty = ParquetFile(fn_empty)
+    assert pf_empty.tz == {"t": "UTC"}
+    df_empty = pf_empty.to_pandas()
+    assert len(df_empty) == 0
+    assert str(df_empty["t"].dtype) == f"datetime64[{exp_unit}, UTC]"
+
+    # Partial pandas metadata omitting the UTC timestamp column
+    fn_partial = os.path.join(tempdir, "partial_meta.parquet")
+    partial_meta = {
+        b"pandas": json.dumps(
+            {
+                "columns": [
+                    {
+                        "name": "other",
+                        "field_name": "other",
+                        "pandas_type": "int64",
+                        "numpy_type": "int64",
+                        "metadata": None,
+                    }
+                ],
+                "index_columns": [],
+            }
+        ).encode("utf-8")
+    }
+    partial_table = pa.table(
+        {
+            "other": pa.array([1], pa.int64()),
+            "t": pa.array([val], pa.timestamp("us", tz="UTC")),
+        }
+    ).replace_schema_metadata(partial_meta)
+    pq.write_table(partial_table, fn_partial, version="2.6")
+    pf_partial = ParquetFile(fn_partial)
+    assert pf_partial.has_pandas_metadata
+    assert pf_partial.tz == {"t": "UTC"}
+    df_partial = pf_partial.to_pandas()
+    assert str(df_partial["t"].dtype) == f"datetime64[{exp_unit}, UTC]"
+    assert df_partial["t"].iloc[0] == pd.Timestamp(val, unit="us", tz="UTC")
+
+    # Pandas metadata remains authoritative when present
+    fn_pd = os.path.join(tempdir, "with_pandas_meta.parquet")
+    df_in = pd.DataFrame(
+        {
+            "ny": pd.Series(
+                [pd.Timestamp("2025-01-01 12:00:00", tz="America/New_York")]
+            ),
+            "naive": pd.Series([pd.Timestamp("2025-01-01 12:00:00")]),
+        }
+    )
+    df_in.to_parquet(fn_pd, engine="fastparquet")
+    pf_pd = ParquetFile(fn_pd)
+    assert pf_pd.has_pandas_metadata
+    df_out = pf_pd.to_pandas()
+    assert str(df_out["ny"].dtype.tz) == "America/New_York"
+    assert df_out["ny"].iloc[0] == df_in["ny"].iloc[0]
+    assert df_out["naive"].dt.tz is None
+
+    # Unnamed tz-aware index described via field_name in pandas metadata
+    fn_idx = os.path.join(tempdir, "unnamed_idx_meta.parquet")
+    df_unnamed = pd.DataFrame(
+        {"x": [1]},
+        index=pd.DatetimeIndex(["2025-01-01 12:00:00"], tz="America/New_York"),
+    )
+    df_unnamed.to_parquet(fn_idx, engine="pyarrow")
+    pf_unnamed = ParquetFile(fn_idx)
+    assert pf_unnamed.has_pandas_metadata
+    assert "__index_level_0__" not in (pf_unnamed.tz or {})
