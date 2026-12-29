@@ -1026,13 +1026,34 @@ selection does not match number of rows in DataFrame.')
         import pandas as pd
         if self._base_dtype is None:
             if self.has_pandas_metadata:
-                md = self.pandas_metadata['columns']
-                md = {c['name']: c for c in md}
+                md_cols = self.pandas_metadata['columns']
+                md = {c['name']: c for c in md_cols}
+                md_fields = {
+                    c.get('field_name')
+                    for c in md_cols
+                    if c.get('field_name') is not None
+                }
                 tz = {k: v["metadata"]['timezone'] for k, v in md.items()
                       if v.get('metadata', {}) and v.get('metadata', {}).get('timezone', None)}
             else:
                 tz = None
                 md = None
+                md_fields = None
+
+            # Infer UTC from LogicalType.TIMESTAMP(isAdjustedToUTC=True) when
+            # pandas metadata does not describe the column (leave legacy
+            # ConvertedType-only timestamps tz-naive for compatibility).
+            for name, f in self.schema.root["children"].items():
+                if (
+                    getattr(f, 'isflat', False) is False
+                    and f.num_children in [None, 0]
+                    and (md is None or (name not in md and name not in md_fields))
+                ):
+                    ts = getattr(getattr(f, 'logicalType', None), 'TIMESTAMP', None)
+                    if ts is not None and getattr(ts, 'isAdjustedToUTC', False):
+                        if tz is None:
+                            tz = {}
+                        tz[name] = 'UTC'
             self.tz = tz
 
             dtype = OrderedDict((name, (converted_types.typemap(f, md=md)
@@ -1043,7 +1064,7 @@ selection does not match number of rows in DataFrame.')
                 # int and bool columns produce masked pandas types, no need to
                 # promote types here
                 if dt.kind == "M":
-                    if self.pandas_metadata and PANDAS_VERSION.major >= 2:
+                    if self.pandas_metadata and PANDAS_VERSION.major >= 2 and col in md:
                         # get original resolution when pandas supports non-ns
                         dt = md[col]["numpy_type"]
                     if tz is not None and tz.get(col, False):
