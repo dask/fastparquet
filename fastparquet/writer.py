@@ -316,9 +316,19 @@ def convert(data, se):
             # us: store as-is
             out = data.values
     elif type == parquet_thrift.Type.INT96 and dtype.kind == 'M':
+        ns_per_unit = {'s': 10**9, 'ms': 10**6, 'us': 10**3, 'ns': 1}[
+            np.datetime_data(data.values.dtype)[0]]
         ns_per_day = (24 * 3600 * 1000000000)
-        day = data.values.view('int64') // ns_per_day + 2440588
-        ns = (data.values.view('int64') % ns_per_day)  # - ns_per_day // 2
+        raw = data.values.view('int64')
+        # split into day and time in the original unit, so that dates outside
+        # of the ns range don't overflow
+        day, time = np.divmod(raw, ns_per_day // ns_per_unit)
+        ns = time * ns_per_unit
+        if ns_per_unit != 1:
+            # same bytes as for ns, which read back as NaT
+            day = np.where(raw == nat, nat // ns_per_day, day)
+            ns = np.where(raw == nat, nat % ns_per_day, ns)
+        day = day + 2440588
         out = np.empty(len(data), dtype=[('ns', 'i8'), ('day', 'i4')])
         out['ns'] = ns
         out['day'] = day

@@ -543,6 +543,22 @@ def test_second_resolution_times_roundtrip(tempdir, has_nulls):
     assert out["t"].tolist() == df["t"].tolist()
 
 
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+@pytest.mark.parametrize("has_nulls", [True, False])
+@pytest.mark.parametrize("tz", [None, "Europe/Paris"])
+def test_int96_times_units(tempdir, unit, has_nulls, tz):
+    fn = os.path.join(str(tempdir), "test.parquet")
+    times = pd.Series(pd.to_datetime(
+        ["2024-03-05 12:34:56", "1969-07-20 20:17:40", None]))
+    df = pd.DataFrame({
+        "t": times.dt.tz_localize(tz).astype(
+            f"datetime64[{unit}, {tz}]" if tz else f"datetime64[{unit}]")
+    })
+    write(fn, df, times="int96", has_nulls=has_nulls)
+    out = ParquetFile(fn).to_pandas()
+    assert out["t"].tolist() == df["t"].tolist()
+
+
 def test_null_time(tempdir):
     """Test reading a file that contains null records."""
     tmp = str(tempdir)
