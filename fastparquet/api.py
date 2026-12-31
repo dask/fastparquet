@@ -672,6 +672,13 @@ scheme is 'simple'.")
         ]
 
     def _column_filter(self, df, filters):
+        def as_bool_mask(values):
+            # Pandas nullable dtypes produce masked arrays; null comparisons
+            # must evaluate to False instead of failing numpy bool conversion.
+            if hasattr(values, "fillna"):
+                values = values.fillna(False)
+            return np.asarray(values, dtype=bool)
+
         out = np.zeros(len(df), dtype=bool)
         for or_part in filters:
             if isinstance(or_part[0], str):
@@ -679,26 +686,26 @@ scheme is 'simple'.")
                 if name in self.cats:
                     continue
                 if op == 'in':
-                    out |= np.asarray(df[name].isin(val), dtype=bool)
+                    out |= as_bool_mask(df[name].isin(val))
                 elif op == "not in":
-                    out |= ~np.asarray(df[name].isin(val), dtype=bool)
+                    out |= ~as_bool_mask(df[name].isin(val))
                 elif op in ops:
-                    out |= np.asarray(ops[op](df[name], val), dtype=bool)
+                    out |= as_bool_mask(ops[op](df[name], val))
                 elif op == "~":
-                    out |= ~np.asarray(df[name], dtype=bool)
+                    out |= ~as_bool_mask(df[name])
             else:
                 and_part = np.ones(len(df), dtype=bool)
                 for name, op, val in or_part:
                     if name in self.cats:
                         continue
                     if op == 'in':
-                        and_part &= np.asarray(df[name].isin(val), dtype=bool)
+                        and_part &= as_bool_mask(df[name].isin(val))
                     elif op == "not in":
-                        and_part &= ~np.asarray(df[name].isin(val), dtype=bool)
+                        and_part &= ~as_bool_mask(df[name].isin(val))
                     elif op in ops:
-                        and_part &= np.asarray(ops[op](df[name], val), dtype=bool)
+                        and_part &= as_bool_mask(ops[op](df[name], val))
                     elif op == "~":
-                        and_part &= ~np.asarray(df[name], dtype=bool)
+                        and_part &= ~as_bool_mask(df[name])
                 out |= and_part
         return out
 

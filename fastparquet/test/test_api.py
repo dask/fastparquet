@@ -1130,6 +1130,25 @@ def test_row_filter(tempdir):
     ]
 
 
+def test_row_filter_nullable_columns(tempdir):
+    fn = os.path.join(tempdir, 'nullable.parquet')
+    df = pd.DataFrame({
+        'i': pd.array([1, None, 3, 4], dtype='Int64'),
+        'b': pd.array([True, None, False, True], dtype='boolean'),
+        'k': [1, 2, 3, 4],
+    })
+    write(fn, df, has_nulls=True)
+    pf = ParquetFile(fn)
+
+    out = pf.to_pandas(filters=[('i', '>', 1)], row_filter=True)
+    assert out['i'].tolist() == [3, 4]
+    out = pf.to_pandas(filters=[('b', '==', True)], row_filter=True)
+    assert out['k'].tolist() == [1, 4]
+    out = pf.to_pandas(filters=[('i', 'in', [1, 3])], row_filter=True)
+    assert out['k'].tolist() == [1, 3]
+    assert pf.count(filters=[('i', '>', 1)], row_filter=True) == 2
+
+
 def test_custom_row_filter(tempdir):
     dn = os.path.join(tempdir, 'test_parquet')
     row_group_idx = [0,2,5,8,11]
