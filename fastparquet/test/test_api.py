@@ -1137,7 +1137,7 @@ def test_row_filter_nullable_columns(tempdir):
         'b': pd.array([True, None, False, True], dtype='boolean'),
         'k': [1, 2, 3, 4],
     })
-    write(fn, df, has_nulls=True)
+    write(fn, df, has_nulls=True, stats=False)
     pf = ParquetFile(fn)
 
     out = pf.to_pandas(filters=[('i', '>', 1)], row_filter=True)
@@ -1146,6 +1146,10 @@ def test_row_filter_nullable_columns(tempdir):
     assert out['k'].tolist() == [1, 4]
     out = pf.to_pandas(filters=[('i', 'in', [1, 3])], row_filter=True)
     assert out['k'].tolist() == [1, 3]
+    out = pf.to_pandas(filters=[('i', 'not in', [1])], row_filter=True)
+    assert out['k'].tolist() == [3, 4]
+    out = pf.to_pandas(filters=[[('i', 'not in', [1])]], row_filter=True)
+    assert out['k'].tolist() == [3, 4]
     assert pf.count(filters=[('i', '>', 1)], row_filter=True) == 2
 
 

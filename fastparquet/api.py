@@ -688,7 +688,7 @@ scheme is 'simple'.")
                 if op == 'in':
                     out |= as_bool_mask(df[name].isin(val))
                 elif op == "not in":
-                    out |= ~as_bool_mask(df[name].isin(val))
+                    out |= as_bool_mask(df[name].notna() & ~df[name].isin(val))
                 elif op in ops:
                     out |= as_bool_mask(ops[op](df[name], val))
                 elif op == "~":
@@ -701,7 +701,7 @@ scheme is 'simple'.")
                     if op == 'in':
                         and_part &= as_bool_mask(df[name].isin(val))
                     elif op == "not in":
-                        and_part &= ~as_bool_mask(df[name].isin(val))
+                        and_part &= as_bool_mask(df[name].notna() & ~df[name].isin(val))
                     elif op in ops:
                         and_part &= as_bool_mask(ops[op](df[name], val))
                     elif op == "~":
