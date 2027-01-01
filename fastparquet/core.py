@@ -490,6 +490,16 @@ def read_col(column, schema_helper, infile, use_cat=False,
     infile.seek(off)
     column_binary = infile.read(cmd.total_compressed_size)
     infile = encoding.NumpyIO(column_binary)
+    filter_assign = None
+    filter_mask = None
+    if (isinstance(row_filter, np.ndarray)
+            and schema_helper.max_repetition_level(cmd.path_in_schema) > 0):
+        # Filter the assembled top-level rows instead of the leaf values:
+        # a page can hold several values for one row, and a row can span pages.
+        filter_assign = assign
+        filter_mask = row_filter
+        assign = np.empty(len(filter_mask), dtype=assign.dtype)
+        row_filter = None
     rows = row_filter.sum() if isinstance(row_filter, np.ndarray) else cmd.num_values
 
     # Determine whether to use the arrow accumulation path for this column.
@@ -660,6 +670,9 @@ def read_col(column, schema_helper, infile, use_cat=False,
                 piece[:] = val
 
         num += len(defi) if defi is not None else len(val)
+
+    if filter_assign is not None:
+        filter_assign[:] = assign[filter_mask]
 
 
 def read_row_group_arrays(file, rg, columns, categories, schema_helper, cats,

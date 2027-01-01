@@ -654,6 +654,45 @@ def test_row_filter_multipage_nulls(tempdir):
     assert pd.isna(out.d.tolist()).tolist() == [False, True, False, False, False]
 
 
+def test_row_filter_multipage_list_column(tempdir):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    fn = os.path.join(tempdir, "multipage_list.parquet")
+    lists = [None if i in (3, 16) else list(range(i % 3)) for i in range(20)]
+    pq.write_table(
+        pa.table(
+            {
+                "c": pa.array(range(20), pa.int64()),
+                "k": pa.array(lists, pa.list_(pa.int64())),
+            }
+        ),
+        fn,
+        use_dictionary=False,
+        data_page_version="1.0",
+        data_page_size=1,
+        write_batch_size=10,
+    )
+    pf = fastparquet.ParquetFile(fn)
+    expected = pf.to_pandas()
+    for filters in (
+        [("c", ">", 14)],
+        [("c", "<", 5)],
+        [("c", "in", [1, 12, 19])],
+        [("c", ">", 100)],
+    ):
+        out = pf.to_pandas(filters=filters, row_filter=True)
+        col, op, value = filters[0]
+        mask = (
+            expected[col].isin(value)
+            if op == "in"
+            else expected[col] > value
+            if op == ">"
+            else expected[col] < value
+        )
+        assert out["c"].tolist() == expected.loc[mask, "c"].tolist()
+        assert out["k"].tolist() == expected.loc[mask, "k"].tolist()
+
+
 def test_big_definitions(tempdir):
     # https://github.com/dask/fastparquet/issues/604
     values = [
