@@ -1130,6 +1130,35 @@ def test_row_filter(tempdir):
     ]
 
 
+@pytest.mark.parametrize("filters,expected", [
+    # a single list of conditions is an AND
+    ([('x', '>', 3), ('y', '==', 1)], [5, 7]),
+    ([[('x', '>', 3), ('y', '==', 1)]], [5, 7]),
+    ([[('x', '>', 5)], [('y', '==', 1)]], [1, 3, 5, 6, 7]),
+    # conditions on the partitions
+    ([('p', '==', 'a')], [0, 1, 4, 5]),
+    ([('p', 'not in', ['a'])], [2, 3, 6, 7]),
+    ([('p', '==', 'a'), ('x', '>', 3)], [4, 5]),
+    ([[('p', '==', 'a')], [('x', '==', 7)]], [0, 1, 4, 5, 7]),
+    ([[('p', '==', 'a'), ('x', '>', 4)], [('p', '==', 'b'), ('x', '<', 3)]],
+     [2, 5]),
+    ([('p', '==', 'c')], []),
+])
+def test_row_filter_conditions(tempdir, filters, expected):
+    df = pd.DataFrame({'x': range(8), 'y': [0, 1] * 4, 'p': list('aabbaabb')})
+    write(tempdir, df, file_scheme='hive', partition_on=['p'],
+          row_group_offsets=[0, 4])
+    pf = ParquetFile(tempdir)
+
+    out = pf.to_pandas(filters=filters, row_filter=True)
+    assert sorted(out.x) == expected
+    assert pf.count(filters=filters, row_filter=True) == len(expected)
+
+    out = [pf.read_row_group_file(rg, ['x'], None, row_filter=filters).x
+           for rg in pf.row_groups]
+    assert sorted(sum(map(list, out), [])) == expected
+
+
 def test_custom_row_filter(tempdir):
     dn = os.path.join(tempdir, 'test_parquet')
     row_group_idx = [0,2,5,8,11]

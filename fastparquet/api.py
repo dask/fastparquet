@@ -385,7 +385,7 @@ class ParquetFile(object):
                 df = self.read_row_group_file(
                     rg, cs, categories, index=False,
                     infile=infile, row_filter=False)
-                row_filter = self._column_filter(df, filters=row_filter)
+                row_filter = self._column_filter(df, filters=row_filter, rgs=[rg])
                 size = row_filter.sum()
                 if size == rg.num_rows:
                     row_filter = False
@@ -671,35 +671,29 @@ scheme is 'simple'.")
             if c not in self.cats
         ]
 
-    def _column_filter(self, df, filters):
-        out = np.zeros(len(df), dtype=bool)
+    def _column_filter(self, df, filters, rgs):
+        if filters[0] and isinstance(filters[0][0], str):
+            # single list of conditions, all of them apply
+            filters = [filters]
+        rg_sizes = np.array([rg.num_rows for rg in rgs], dtype=int)
+        out = np.zeros(rg_sizes.sum(), dtype=bool)
         for or_part in filters:
-            if isinstance(or_part[0], str):
-                name, op, val = or_part
+            # conditions on partitions apply to whole row-groups
+            and_part = np.repeat(np.array(
+                [not filter_out_cats(rg, or_part, self.partition_meta)
+                 for rg in rgs], dtype=bool), rg_sizes)
+            for name, op, val in or_part:
                 if name in self.cats:
                     continue
                 if op == 'in':
-                    out |= np.asarray(df[name].isin(val), dtype=bool)
+                    and_part &= np.asarray(df[name].isin(val), dtype=bool)
                 elif op == "not in":
-                    out |= ~np.asarray(df[name].isin(val), dtype=bool)
+                    and_part &= ~np.asarray(df[name].isin(val), dtype=bool)
                 elif op in ops:
-                    out |= np.asarray(ops[op](df[name], val), dtype=bool)
+                    and_part &= np.asarray(ops[op](df[name], val), dtype=bool)
                 elif op == "~":
-                    out |= ~np.asarray(df[name], dtype=bool)
-            else:
-                and_part = np.ones(len(df), dtype=bool)
-                for name, op, val in or_part:
-                    if name in self.cats:
-                        continue
-                    if op == 'in':
-                        and_part &= np.asarray(df[name].isin(val), dtype=bool)
-                    elif op == "not in":
-                        and_part &= ~np.asarray(df[name].isin(val), dtype=bool)
-                    elif op in ops:
-                        and_part &= np.asarray(ops[op](df[name], val), dtype=bool)
-                    elif op == "~":
-                        and_part &= ~np.asarray(df[name], dtype=bool)
-                out |= and_part
+                    and_part &= ~np.asarray(df[name], dtype=bool)
+            out |= and_part
         return out
 
     def to_pandas(self, columns=None, categories=None, filters=[],
@@ -764,7 +758,7 @@ scheme is 'simple'.")
                 cs = self._columns_from_filters(filters)
                 df = self.to_pandas(columns=cs, filters=filters, row_filter=False,
                                     index=False)
-                sel = self._column_filter(df, filters=filters)
+                sel = self._column_filter(df, filters=filters, rgs=rgs)
             else:
                 # Row are selected as per custom 'sel'.
                 if sum(rg.num_rows for rg in rgs) != len(row_filter):
@@ -927,13 +921,13 @@ selection does not match number of rows in DataFrame.')
         filters and row_filters have the same meaning as in to_pandas. Unless both are given,
         this method will not need to decode any data
         """
+        rgs = filter_row_groups(self, filters)
         if row_filter:
             cs = self._columns_from_filters(filters)
             df = self.to_pandas(columns=cs, filters=filters, row_filter=False,
                                 index=False)
-            return self._column_filter(df, filters=filters).sum()
+            return self._column_filter(df, filters=filters, rgs=rgs).sum()
 
-        rgs = filter_row_groups(self, filters)
         return sum(rg.num_rows for rg in rgs)
 
     @property
