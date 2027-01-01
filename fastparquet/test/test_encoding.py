@@ -1,5 +1,6 @@
 """test_encoding.py - tests for deserializing parquet data."""
 import numpy as np
+import pytest
 import struct
 
 import fastparquet.encoding
@@ -174,3 +175,22 @@ def test_delta_from_def_2():
     out = cencoding.NumpyIO(outdata.view("uint8"))
     cencoding.delta_binary_unpack(o, out)
     assert outdata[:8].tolist() == expected
+
+
+@pytest.mark.parametrize("raw", [
+    b"\x18\x40",  # string of 64 bytes, none present
+    b"\x19\x18\x40",  # list of one such string
+    b"\x17\x00",  # double with one byte present
+    b"\x15\x02",  # no stop byte
+    b"\x15",  # I32 value missing
+    b"\x13",  # I8 value missing
+    b"\x18",  # string length missing
+    b"\x19",  # list header missing
+    b"\x19\xf5",  # list count missing
+    b"\x18\x85\x80\x80\x80\x10hello",  # string of 2**32 + 5 bytes
+    b"\x19\xf5\x80\x80\x80\x80\x08",  # list of 2**31 integers
+    b"\x19\x35\x02",  # list of 3 integers, one present
+])
+def test_read_thrift_past_end(raw):
+    with pytest.raises(ValueError, match="past the end"):
+        cencoding.read_thrift(cencoding.NumpyIO(np.frombuffer(raw, np.uint8)))

@@ -1615,6 +1615,22 @@ def test_footer_missing_required_metadata(tempdir, footer):
         ParquetFile(fn)
 
 
+@pytest.mark.parametrize("footer", [
+    b"\x18\x80\x80\x80\x80\x04",  # string field, declared length 2**30
+    b"\x19\x18\x80\x80\x80\x20",  # list of one string, declared length 2**26
+    b"\x19\xf5\x80\x80\x80\x80\x04",  # list of 2**30 integers
+])
+def test_footer_length_past_end(tempdir, footer):
+    import struct
+    from fastparquet.util import ParquetException
+
+    fn = os.path.join(tempdir, "bad.parquet")
+    with open(fn, "wb") as f:
+        f.write(b"PAR1" + footer + struct.pack("<I", len(footer)) + b"PAR1")
+    with pytest.raises(ParquetException, match="Metadata parse failed"):
+        ParquetFile(fn)
+
+
 def test_string_dictionary_fallback_to_plain(tempdir):
     # GH#993: a column chunk with dictionary pages followed by plain pages
     # read the plain pages' rows as nulls

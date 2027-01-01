@@ -517,6 +517,25 @@ cpdef void time_shift(const int64_t[::1] data, int32_t factor=1000) noexcept:
         ptr += 1
 
 
+cdef int _check_left(NumpyIO data, int64_t size) except -1:
+    """Raise if there are fewer than ``size`` bytes left to read"""
+    if size < 0 or size > <int64_t>data.nbytes - <int64_t>data.loc:
+        raise ValueError("Thrift data runs past the end of the buffer")
+    return 0
+
+
+cdef int64_t _read_length(NumpyIO data) except -1:
+    """Read the length of a string or list, which must fit in the bytes left
+
+    Every list item takes at least one byte.
+    """
+    cdef int64_t size
+    _check_left(data, 1)
+    size = read_unsigned_var_int(data)
+    _check_left(data, size)
+    return size
+
+
 cdef int32_t zigzag_int(uint64_t n) noexcept:
     return (n >> 1) ^ -(n & 1)
 
@@ -537,25 +556,29 @@ cpdef dict read_thrift(NumpyIO data):
     cdef bint hasi32 = 0
     cdef list i32 = None
     while True:
+        _check_left(data, 1)
         byte = data.read_byte()
         if byte == 0:
             break
         id += (byte & 0b11110000) >> 4
         bit = byte & 0b00001111
         if bit == 5:
+            _check_left(data, 1)
             out[id] = zigzag_long(read_unsigned_var_int(data))
             hasi32 = True
             if i32 is None:
                 i32 = list()
             i32.append(id)
         elif bit == 6:
+            _check_left(data, 1)
             out[id] = zigzag_long(read_unsigned_var_int(data))
             hasi64 = True
         elif bit == 7:
+            _check_left(data, 8)
             out[id] = <double>data.get_pointer()[0]
             data.seek(8, 1)
         elif bit == 8:
-            size = read_unsigned_var_int(data)
+            size = _read_length(data)
             out[id] = PyBytes_FromStringAndSize(data.get_pointer(), size)
             data.seek(size, 1)
         elif bit == 9:
@@ -568,9 +591,11 @@ cpdef dict read_thrift(NumpyIO data):
             out[id] = False
         elif bit == 4:
             # I16
+            _check_left(data, 1)
             out[id] = zigzag_long(read_unsigned_var_int(data))
         elif bit == 3:
             # I8
+            _check_left(data, 1)
             out[id] = data.read_byte()
         else:
             print("Corrupted thrift data at ", data.tell(), ": ", id, bit)
@@ -585,20 +610,22 @@ cpdef dict read_thrift(NumpyIO data):
 cdef list read_list(NumpyIO data):
     cdef unsigned char byte, typ
     cdef int32_t size, bsize, _
+    _check_left(data, 1)
     byte = data.read_byte()
     if byte >= 0xf0:  # 0b11110000
-        size = read_unsigned_var_int(data)
+        size = _read_length(data)
     else:
         size = ((byte & 0xf0) >> 4)
     out = []
     typ = byte & 0x0f # 0b00001111
     if typ == 5 or typ == 6:
         for _ in range(size):
+            _check_left(data, 1)
             out.append(zigzag_long(read_unsigned_var_int(data)))
     elif typ == 8:
         for _ in range(size):
             # all parquet list types contain str, not bytes
-            bsize = read_unsigned_var_int(data)
+            bsize = _read_length(data)
             out.append(PyUnicode_DecodeUTF8(data.get_pointer(), bsize, "ignore"))
             data.seek(bsize, 1)
     else:
