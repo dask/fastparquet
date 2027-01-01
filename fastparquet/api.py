@@ -1593,12 +1593,9 @@ def filter_not_in(values, vmin=None, vmax=None):
     """
     if len(values) == 0:
         return False
-    if vmax is not None and vmax in values:
-        return True
-    elif vmin is not None and vmin in values:
-        return True
-    else:
-        return False
+    # Other values may lie between vmin and vmax, so the row-group can only be
+    # excluded if it has a single value
+    return vmin is not None and vmin == vmax and vmin in values
 
 
 def row_groups_map(rgs: list) -> dict:
