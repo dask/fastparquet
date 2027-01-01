@@ -490,6 +490,16 @@ def read_col(column, schema_helper, infile, use_cat=False,
     infile.seek(off)
     column_binary = infile.read(cmd.total_compressed_size)
     infile = encoding.NumpyIO(column_binary)
+    filter_assign = None
+    filter_mask = None
+    if (isinstance(row_filter, np.ndarray)
+            and schema_helper.max_repetition_level(cmd.path_in_schema) > 0):
+        # Filter the assembled top-level rows instead of the leaf values:
+        # a page can hold several values for one row, and a row can span pages.
+        filter_assign = assign
+        filter_mask = row_filter
+        assign = np.empty(len(filter_mask), dtype=assign.dtype)
+        row_filter = None
     rows = row_filter.sum() if isinstance(row_filter, np.ndarray) else cmd.num_values
 
     # Determine whether to use the arrow accumulation path for this column.
@@ -560,16 +570,24 @@ def read_col(column, schema_helper, infile, use_cat=False,
                                         skip_nulls, selfmade=selfmade)
         max_defi = schema_helper.max_definition_level(cmd.path_in_schema)
         if isinstance(row_filter, np.ndarray):
-            io = index_off + len(val)  # will be new index_off
-            if row_filter[index_off:index_off+len(val)].sum() == 0:
-                num += len(defi) if defi is not None else len(val)
+            if defi is not None:
+                page_rows = len(defi)
+            elif rep is not None:
+                page_rows = len(rep)
+            else:
+                page_rows = len(val)
+            io = index_off + page_rows  # will be new index_off
+            mask = row_filter[index_off:io]
+            if mask.sum() == 0:
+                # Nothing is selected from this page; move on to the next one.
+                index_off = io
                 continue
             if defi is not None:
-                val = val[row_filter[index_off:index_off+len(defi)][defi == max_defi]]
-                defi = defi[row_filter[index_off:index_off+len(defi)]]
+                val = val[mask[defi == max_defi]]
+                defi = defi[mask]
             else:
-                val = val[row_filter[index_off:index_off+len(val)]]
-            rep = rep[row_filter[index_off:index_off+len(defi)]] if rep is not None else rep
+                val = val[mask]
+            rep = rep[mask] if rep is not None else rep
             index_off = io
         if rep is not None and assign.dtype.kind != 'O':  # pragma: no cover
             # this should never get called
@@ -652,6 +670,9 @@ def read_col(column, schema_helper, infile, use_cat=False,
                 piece[:] = val
 
         num += len(defi) if defi is not None else len(val)
+
+    if filter_assign is not None:
+        filter_assign[:] = assign[filter_mask]
 
 
 def read_row_group_arrays(file, rg, columns, categories, schema_helper, cats,
