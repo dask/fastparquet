@@ -48,8 +48,11 @@ def read_plain(raw_bytes, type_, count, width=0, utf=False, stat=False):
     if type_ == parquet_thrift.Type.FIXED_LEN_BYTE_ARRAY:
         if count == 1:
             width = len(raw_bytes)
-        dtype = np.dtype('S%i' % width)
-        return np.frombuffer(memoryview(raw_bytes), dtype=dtype, count=count)
+        # Numpy's S dtype strips trailing NUL bytes from each value, so view
+        # as full-width bytes and return bytes objects of the fixed width.
+        dtype = np.dtype('V%i' % width)
+        raw = np.frombuffer(memoryview(raw_bytes), dtype=dtype, count=count)
+        return raw.astype('O')
     if type_ == parquet_thrift.Type.BOOLEAN:
         return read_plain_boolean(raw_bytes, count)
     if type_ == parquet_thrift.Type.BYTE_ARRAY:
