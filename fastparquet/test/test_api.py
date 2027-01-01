@@ -21,7 +21,7 @@ from .util import tempdir
 import fastparquet
 from fastparquet import write, ParquetFile
 from fastparquet.api import (statistics, sorted_partitioned_columns, filter_in,
-                             filter_not_in, row_groups_map)
+                             filter_not_in, filter_row_groups, row_groups_map)
 from fastparquet.util import PANDAS_VERSION, join_path
 
 TEST_DATA = "test-data"
@@ -595,6 +595,31 @@ def test_filter_stats(tempdir):
     pf = ParquetFile(tempdir)
     out = pf.to_pandas(filters=[('x', '>=', 5)])
     assert out.x.tolist() == [5, 6, 7]
+
+
+@pytest.mark.parametrize("tz", ["UTC", "Europe/London", "Asia/Kolkata"])
+@pytest.mark.parametrize("op,groups,rows", [
+    ('<', [0], [0, 1, 2]),
+    ('<=', [0, 1], [0, 1, 2, 3]),
+    ('==', [1], [3]),
+    ('!=', [0, 1], [0, 1, 2, 4, 5]),
+    ('>=', [1], [3, 4, 5]),
+    ('>', [1], [4, 5]),
+    ('in', [1], [3]),
+])
+def test_filter_stats_tz_aware(tempdir, tz, op, groups, rows):
+    # GH744
+    fn = os.path.join(tempdir, 'test.parq')
+    df = pd.DataFrame({'x': pd.date_range('2020-07-01', periods=6, tz=tz)})
+    write(fn, df, row_group_offsets=3)
+    pf = ParquetFile(fn)
+
+    val = pd.Timestamp('2020-07-04', tz=tz)
+    for val in [val, val.to_pydatetime(), val.tz_convert('US/Eastern')]:
+        filters = [('x', op, [val] if op == 'in' else val)]
+        assert filter_row_groups(pf, filters, as_idx=True) == groups
+        out = pf.to_pandas(filters=filters, row_filter=True)
+        assert out.x.tolist() == df.x[rows].tolist()
 
 
 @pytest.mark.parametrize("vals,vmin,vmax,expected_in, expected_not_in", [

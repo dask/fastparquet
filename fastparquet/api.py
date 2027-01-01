@@ -1,6 +1,7 @@
 """parquet - read parquet files."""
 import ast
 from collections import OrderedDict, defaultdict
+import datetime
 import re
 import struct
 
@@ -1235,6 +1236,7 @@ def filter_out_stats(rg, filters, schema):
         for op, val in app_filters:
             se = schema.schema_element(name)
             if column.meta_data.statistics is not None:
+                val = _to_stats_time(op, val, se)
                 s = column.meta_data.statistics
                 if s.null_count == column.meta_data.num_values:
                     # skip row groups with no valid values
@@ -1408,6 +1410,22 @@ def sorted_partitioned_columns(pf, filters=None):
             # because some types, e.g., dicts cannot be sorted/compared
             continue
     return out
+
+
+def _to_stats_time(op, val, se):
+    """
+    Convert tz-aware times in a filter to naive UTC, as used by the statistics
+
+    Values for columns that are not in UTC are returned as they are.
+    """
+    if op in ('in', 'not in'):
+        return [_to_stats_time(None, v, se) for v in val]
+    if not isinstance(val, datetime.datetime) or val.tzinfo is None:
+        return val
+    timestamp = se.logicalType.TIMESTAMP if se.logicalType is not None else None
+    if timestamp is not None and not timestamp.isAdjustedToUTC:
+        return val
+    return pd.Timestamp(val).tz_convert('UTC').tz_localize(None)
 
 
 def filter_row_groups(pf, filters, as_idx: bool = False):
