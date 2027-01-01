@@ -263,6 +263,8 @@ def convert(data, se, timestamp96=True, dtype=None):
     elif ctype == parquet_thrift.ConvertedType.INTERVAL:
         # for those that understand, output is month, day, ms
         # maybe should convert to timedelta
+        if data.dtype == object:
+            return np.frombuffer(b''.join(data), '<u4').reshape((len(data), -1))
         return data.view('<u4').reshape((len(data), -1))
     else:
         logger.info("Converted type '%s'' not handled",

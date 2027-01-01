@@ -8,6 +8,7 @@ import pytest
 import fastparquet
 from fastparquet import parquet_thrift as pt
 from fastparquet.converted_types import convert
+from fastparquet.encoding import read_plain
 from .util import tempdir
 
 
@@ -58,6 +59,22 @@ def test_fixed_len_byte_array_keeps_trailing_zeros(
     pq.write_table(table, fn, use_dictionary=use_dictionary, compression=compression)
     out = fastparquet.ParquetFile(fn).to_pandas()["f"].tolist()
     assert out == values
+
+
+def test_interval_conversion_from_fixed_len_byte_array():
+    schema = pt.SchemaElement(
+        type=pt.Type.FIXED_LEN_BYTE_ARRAY,
+        name="i",
+        converted_type=pt.ConvertedType.INTERVAL,
+        type_length=12,
+    )
+    raw = np.array([(1, 2, 3), (4, 5, 6)], dtype="<u4").tobytes()
+    values = read_plain(raw, pt.Type.FIXED_LEN_BYTE_ARRAY, 2, width=12)
+    assert convert(values, schema).tolist() == [[1, 2, 3], [4, 5, 6]]
+    assert convert(np.array([raw[:12], raw[12:]], dtype="S12"), schema).tolist() == [
+        [1, 2, 3],
+        [4, 5, 6],
+    ]
 
 
 def test_fixed_len_byte_array_uuid_keeps_trailing_zeros(tempdir):
